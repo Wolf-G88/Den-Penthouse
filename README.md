@@ -1,3 +1,5 @@
+<img src="pkg/icons/256.png" width="128" alt="Den Penthouse logo">
+
 # Den Penthouse
 
 A small, fast file manager for Linux, written in Zig. One static program of
@@ -5,7 +7,20 @@ about 1 MB: no toolkit, no background service, no indexer, no telemetry.
 
 ## Install
 
-- Debian and Ubuntu: `sudo apt install ./den-penthouse_0.2.2_amd64.deb`
+Debian, Ubuntu and Kubuntu: add the repository once, then install and update
+in Discover or with apt.
+
+```sh
+sudo mkdir -p /etc/apt/keyrings
+sudo wget -O /etc/apt/keyrings/den-penthouse.gpg https://wolf-g88.github.io/Den-Penthouse/den-penthouse.gpg
+sudo wget -O /etc/apt/sources.list.d/den-penthouse.sources https://wolf-g88.github.io/Den-Penthouse/den-penthouse.sources
+sudo apt update
+sudo apt install den-penthouse
+```
+
+Other ways:
+
+- A downloaded package: `sudo apt install ./den-penthouse_0.2.3_amd64.deb`
 - Anywhere else: unpack the archive and run `./install.sh`, or just run `./penthouse`
 
 Installing makes it the default for the person who installs it: folders open
@@ -53,7 +68,8 @@ Zip: zip and unzip. 7z and rar: 7zip.
 ## Building
 
 Zig 0.15.2. `zig build --release=safe`, `zig build test`, and `pkg/make.sh`
-for the packages. `vendor/` holds the public domain stb headers.
+for the packages. `pkg/repo.sh` updates the APT repository, which lives in the
+`gh-pages` branch. `vendor/` holds the public domain stb headers.
 
 ## License
 

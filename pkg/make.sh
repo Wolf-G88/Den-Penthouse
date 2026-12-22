@@ -38,6 +38,7 @@ Package: den-penthouse
 Version: $v
 Architecture: amd64
 Maintainer: Wolf Tech <Wolf-G88@users.noreply.github.com>
+Homepage: https://github.com/Wolf-G88/Den-Penthouse
 Section: utils
 Priority: optional
 Installed-Size: $(du -sk "$r/usr" | cut -f1)
