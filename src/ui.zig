@@ -17,7 +17,7 @@ const Cmd = app.Cmd;
 
 pub const Act = enum {
     none, tab, tab_close, tab_new, crumb, address, search, search_go, search_clear, cmd, place, trash, recent, pin, drive, eject, header, item, bg, scroll,
-    split_side, split_preview, menu_item, pick, overlay, dismiss, field, yes, no, answer, answer_all, mode, hash, toggle, accent, slider, scale, undo, cancel_job, rename, connect, batch, status_slider, copy_hash, name, accept, refuse, types, type_pick, choice, default_app,
+    split_side, split_preview, menu_item, pick, overlay, dismiss, field, yes, no, answer, answer_all, mode, hash, toggle, accent, slider, scale, undo, cancel_job, rename, connect, batch, status_slider, copy_hash, name, accept, refuse, types, type_pick, choice, default_app, restart,
 };
 pub const Hit = struct { r: Rect, act: Act, i: usize = 0, pane: usize = 0 };
 pub var hits: std.ArrayList(Hit) = .empty;
@@ -459,7 +459,8 @@ fn section(r: Rect, y: i32, s: []const u8) i32 {
 }
 fn row(r: Rect, y: i32, ic: Icon, s: []const u8, on: bool, path: []const u8, act: Act, i: usize) i32 {
     const b: Rect = .{ .x = r.x + S(6), .y = y, .w = r.w - S(12), .h = S(30) };
-    if (on) c.round(b, S(5), gfx.mix(th.panel, accent, 56)) else if ((hot(b) and act != .drive) or (path.len > 0 and dropping(path))) c.round(b, S(5), th.hover);
+    // A drive under the pointer keeps its hover frame, also when it is open.
+    if (on and !(act == .drive and hot(b))) c.round(b, S(5), gfx.mix(th.panel, accent, 56)) else if ((hot(b) and act != .drive) or (path.len > 0 and dropping(path))) c.round(b, S(5), th.hover);
     if (on) c.round(.{ .x = b.x, .y = b.y + S(8), .w = S(3), .h = b.h - S(16) }, S(1), accent);
     gfx.icon(&c, ic, b.x + S(9), y + S(7), S(16), if (on) accent else th.dim);
     _ = label(b.x + S(34), y, b.h, s, th.fg, b.w - S(if (act == .drive) 66 else 40));
@@ -914,6 +915,15 @@ fn status(r: Rect) void {
         const bar: Rect = .{ .x = right - S(110), .y = r.y, .w = S(110), .h = r.h };
         slider(bar, cfg.s.icon_size, .status_slider);
         right -= S(130);
+    }
+    if (app.updated and !chooser.on) {
+        const s = "New version installed: restart";
+        const w = text.width(s, fs - S(2), true) + S(20);
+        const q: Rect = .{ .x = right - w, .y = r.y + S(4), .w = w, .h = r.h - S(7) };
+        c.round(q, S(5), if (hot(q)) gfx.mix(accent, th.fg, 30) else accent);
+        _ = text.draw(&c, q.x + S(10), q.y, q.h, s, fs - S(2), onAccent(), true, w);
+        hit(q, .restart, 0, 0);
+        right -= w + S(14);
     }
     if (hint.len > 0) {
         _ = small(x, r.y, r.h, hint, th.fg, right - x);

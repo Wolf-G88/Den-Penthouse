@@ -299,16 +299,20 @@ pub fn tabsChanged() void {
     if (headless or panes[side].tabs.items.len == 0) return;
     if (chooser.on) return;
     x.setTitle(tmp("{s} - Den Penthouse", .{cur().title()}));
-    if (cfg.s.restore_tabs) {
-        var o: List(u8) = .empty;
-        const a = frame.allocator();
-        for (panes, 0..) |pn, i| for (pn.tabs.items, 0..) |t, k| {
-            if (t.kind != .dir or std.mem.indexOfScalar(u8, t.path, '\n') != null) continue;
-            o.print(a, "{d}{s} {s}\n", .{ i, if (k == pn.active) "*" else " ", t.path }) catch {};
-        };
-        cfg.write("tabs", o.items);
-    }
+    if (cfg.s.restore_tabs) saveTabs();
 }
+pub fn saveTabs() void {
+    var o: List(u8) = .empty;
+    const a = frame.allocator();
+    for (panes, 0..) |pn, i| for (pn.tabs.items, 0..) |t, k| {
+        if (t.kind != .dir or std.mem.indexOfScalar(u8, t.path, '\n') != null) continue;
+        o.print(a, "{d}{s} {s}\n", .{ i, if (k == pn.active) "*" else " ", t.path }) catch {};
+    };
+    cfg.write("tabs", o.items);
+}
+
+/// A newer version replaced the program file while this window was open.
+pub var updated = false;
 
 pub fn go(t: *Tab, loc: Loc) void {
     if (t.kind == loc.kind and std.mem.eql(u8, t.path, loc.path) and t.kind != .search) return reload(t);

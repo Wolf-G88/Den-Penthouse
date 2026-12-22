@@ -5,7 +5,7 @@ about 1 MB: no toolkit, no background service, no indexer, no telemetry.
 
 ## Install
 
-- Debian and Ubuntu: `sudo apt install ./den-penthouse_0.2.1_amd64.deb`
+- Debian and Ubuntu: `sudo apt install ./den-penthouse_0.2.2_amd64.deb`
 - Anywhere else: unpack the archive and run `./install.sh`, or just run `./penthouse`
 
 Installing makes it the default for the person who installs it: folders open
@@ -54,3 +54,7 @@ Zip: zip and unzip. 7z and rar: 7zip.
 
 Zig 0.15.2. `zig build --release=safe`, `zig build test`, and `pkg/make.sh`
 for the packages. `vendor/` holds the public domain stb headers.
+
+## License
+
+MIT, see `LICENSE`. Made by Wolf Tech.

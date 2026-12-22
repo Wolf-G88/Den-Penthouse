@@ -119,6 +119,7 @@ fn realMain() !void {
     scan.wake = wake;
     thumbs.wake = wake;
     app.ino = posix.inotify_init1(linux.IN.CLOEXEC | linux.IN.NONBLOCK) catch -1;
+    if (!chooser.on and app.ino >= 0) exe_wd = @bitCast(@as(u32, @truncate(linux.inotify_add_watch(app.ino, "/proc/self/exe", linux.IN.ATTRIB))));
     app.findPlaces();
     app.firstMounts();
     if (cfg.s.recent) app.loadRecent();
@@ -222,7 +223,8 @@ fn openFirstTabs(args: []const [:0]u8) void {
         }
         opened = true;
     }
-    if (!opened and cfg.s.restore_tabs) {
+    const again = args.len == 1 and std.mem.eql(u8, args[0], "--restarted");
+    if (!opened and (cfg.s.restore_tabs or again)) {
         const d = std.fs.cwd().readFileAlloc(gpa, cfg.file("tabs"), 1 << 20) catch "";
         var act: [2]usize = .{ 0, 0 };
         var it = std.mem.tokenizeScalar(u8, d, '\n');
@@ -235,6 +237,7 @@ fn openFirstTabs(args: []const [:0]u8) void {
         }
         for (&app.panes, act) |*p, a| p.active = a;
         opened = app.panes[0].tabs.items.len > 0;
+        if (!cfg.s.restore_tabs) std.fs.cwd().deleteFile(cfg.file("tabs")) catch {};
     }
     if (!opened) app.newTab(0, .{ .kind = .dir, .path = app.home }, true);
     if (cfg.s.dual and app.panes[1].tabs.items.len == 0) app.newTab(1, .{ .kind = .dir, .path = app.home }, true);
@@ -298,6 +301,32 @@ fn hotplug() i32 {
         return -1;
     };
     return s;
+}
+
+/// Watches the program's own file. The kernel says when it changes, so this
+/// costs nothing meanwhile.
+var exe_wd: i32 = -1;
+/// The program file that took our place, or null while we are current.
+fn newExe() ?[:0]const u8 {
+    const S = struct {
+        var b: [std.fs.max_path_bytes + 1]u8 = undefined;
+    };
+    const l = posix.readlink("/proc/self/exe", S.b[0..std.fs.max_path_bytes]) catch return null;
+    if (!std.mem.endsWith(u8, l, " (deleted)")) return null;
+    const n = l.len - 10;
+    S.b[n] = 0;
+    const p = S.b[0..n :0];
+    posix.access(p, posix.X_OK) catch return null;
+    return p;
+}
+fn restart() void {
+    if (ops.active().job != null) return app.say("Wait until the current work is done", .{});
+    const p = newExe() orelse return;
+    cfg.save();
+    app.saveTabs();
+    const av = [_:null]?[*:0]const u8{ p, "--restarted" };
+    posix.execveZ(p, &av, @ptrCast(std.c.environ)) catch {};
+    app.say("Couldn't restart. Close and open Den Penthouse instead", .{});
 }
 
 var typed_at: i64 = 0;
@@ -422,6 +451,10 @@ fn loop(x: *X) !void {
                 const wd = std.mem.readInt(i32, b[o..][0..4], .little);
                 const len = std.mem.readInt(u32, b[o + 12 ..][0..4], .little);
                 o += 16 + len;
+                if (wd == exe_wd and newExe() != null) {
+                    app.updated = true;
+                    app.dirty = true;
+                }
                 for (0..2) |i| if (app.panes[i].wd == wd and app.panes[i].tabs.items.len > 0) {
                     const t = app.tabOf(i);
                     // Busy folders are reread at most a few times a second.
@@ -1032,6 +1065,7 @@ fn press(x: *X, ev: *const X.Raw) void {
             app.overlay = .types;
         },
         .type_pick => pickType(h.i),
+        .restart => restart(),
         .choice => chooser.nextChoice(h.i),
         .default_app => {
             const r = (if (setup.active) setup.undo(false) else setup.apply(false)) catch |e| ops.describe(e);

@@ -2,11 +2,11 @@
 <component type="desktop-application">
   <id>io.github.wolf_g88.penthouse</id>
   <metadata_license>CC0-1.0</metadata_license>
-  <project_license>LicenseRef-proprietary</project_license>
+  <project_license>MIT</project_license>
   <name>Den Penthouse</name>
   <summary>The ultimate file manager, small and fast</summary>
   <developer id="io.github.wolf_g88">
-    <name>Wolf-G88</name>
+    <name>Wolf Tech</name>
   </developer>
   <description>
     <p>Den Penthouse is a file manager in one small program. It opens at once, stays light on memory and runs nothing in the background: no indexer, no telemetry.</p>
@@ -47,6 +47,11 @@
   </branding>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.2.2" date="2026-12-22">
+      <description>
+        <p>Open source under the MIT license. Software centers show the name, publisher, license and logo. An open window says when a newer version has been installed.</p>
+      </description>
+    </release>
     <release version="0.2.1" date="2026-12-22">
       <description>
         <p>Files can be dragged onto web pages and other programs on Wayland desktops. App information for software centers.</p>
