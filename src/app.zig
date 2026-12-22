@@ -316,6 +316,7 @@ pub fn go(t: *Tab, loc: Loc) void {
 fn jump(t: *Tab, loc: Loc) void {
     stopRename();
     t.kind = loc.kind;
+    t.dups = false;
     t.path = fsx.dupe(loc.path);
     t.scroll = 0;
     t.cursor = 0;
