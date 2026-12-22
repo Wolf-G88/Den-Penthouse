@@ -29,7 +29,7 @@ sed -e 's/origin="den-penthouse"/origin="den-penthouse-stable-main"/' -e '/<icon
 appstreamcli convert "$d/c.xml" "$main/dep11/Components-amd64.yml"
 for s in 64x64 128x128; do
     mkdir "$d/$s"; cp "$d/usr/share/swcatalog/icons/den-penthouse/$s/penthouse.png" "$d/$s/den-penthouse_penthouse.png"
-    tar -C "$d/$s" --owner=0 --group=0 -cf "$main/dep11/icons-$s.tar" .
+    tar -C "$d/$s" --owner=0 --group=0 --mtime=@0 -cf "$main/dep11/icons-$s.tar" .
 done
 for f in "$main"/*/*; do [ -d "$f" ] || gzip -9nk "$f"; done
 
