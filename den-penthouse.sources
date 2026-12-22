@@ -1,0 +1,6 @@
+Types: deb
+URIs: https://wolf-g88.github.io/Den-Penthouse
+Suites: stable
+Components: main
+Architectures: amd64
+Signed-By: /etc/apt/keyrings/den-penthouse.gpg
