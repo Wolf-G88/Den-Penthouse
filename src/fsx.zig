@@ -315,7 +315,7 @@ pub fn parseUris(a: std.mem.Allocator, data: []const u8) [][]const u8 {
 
 // ---------------------------------------------------------------- drives
 
-pub const Mount = struct { dev: []const u8, path: []const u8, fs: []const u8, remote: bool };
+pub const Mount = struct { dev: []const u8, path: []const u8, fs: []const u8, remote: bool, read_only: bool = false };
 
 fn unescape(a: std.mem.Allocator, s: []const u8) []const u8 {
     const b = a.alloc(u8, s.len) catch @panic("oom");
@@ -343,13 +343,14 @@ pub fn mounts(a: std.mem.Allocator) []Mount {
         var left = std.mem.tokenizeScalar(u8, l[0..dash], ' ');
         for (0..4) |_| _ = left.next();
         const path = unescape(a, left.next() orelse continue);
+        const mopts = left.next() orelse "";
         var right = std.mem.tokenizeScalar(u8, l[dash + 3 ..], ' ');
         const fs = right.next() orelse continue;
         const dev = unescape(a, right.next() orelse "");
         const remote = std.mem.startsWith(u8, fs, "nfs") or std.mem.startsWith(u8, fs, "cifs") or std.mem.startsWith(u8, fs, "smb") or
             std.mem.startsWith(u8, fs, "9p") or std.mem.startsWith(u8, fs, "ceph") or std.mem.startsWith(u8, fs, "autofs") or
             (std.mem.startsWith(u8, fs, "fuse") and !std.mem.eql(u8, fs, "fuseblk"));
-        out.append(a, .{ .dev = dev, .path = path, .fs = fs, .remote = remote }) catch @panic("oom");
+        out.append(a, .{ .dev = dev, .path = path, .fs = fs, .remote = remote, .read_only = std.mem.eql(u8, mopts, "ro") or std.mem.startsWith(u8, mopts, "ro,") }) catch @panic("oom");
     }
     return out.items;
 }
@@ -371,6 +372,9 @@ pub const Drive = struct {
     remote: bool = false,
     phone: bool = false,
     ntfs: bool = false,
+    fs: []const u8 = "",
+    model: []const u8 = "",
+    read_only: bool = false,
     total: u64 = 0,
     free: u64 = 0,
 };
@@ -408,6 +412,25 @@ fn unhex(a: std.mem.Allocator, s: []const u8) []const u8 {
     return out.items;
 }
 
+/// Product name the kernel read when the drive was plugged in. Encrypted and
+/// LVM volumes are followed down to the disk they sit on.
+fn modelOf(a: std.mem.Allocator, dev: []const u8) []const u8 {
+    const real = std.fs.cwd().realpathAlloc(a, dev) catch return "";
+    var name: []const u8 = base(real);
+    for (0..4) |_| {
+        const p = std.fs.cwd().realpathAlloc(a, std.fmt.allocPrint(a, "/sys/class/block/{s}", .{name}) catch return "") catch return "";
+        const disk = if (sys(a, "{s}/partition", .{p}).len > 0) parent(p) else p;
+        const m = sys(a, "{s}/device/model", .{disk});
+        if (m.len > 0) return m;
+        var d = std.fs.cwd().openDir(join(a, p, "slaves"), .{ .iterate = true }) catch return "";
+        defer d.close();
+        var it = d.iterate();
+        const e = (it.next() catch null) orelse return "";
+        name = a.dupe(u8, e.name) catch return "";
+    }
+    return "";
+}
+
 extern fn statvfs(path: [*:0]const u8, buf: *Statvfs) c_int;
 const Statvfs = extern struct { bsize: c_ulong, frsize: c_ulong, blocks: u64, bfree: u64, bavail: u64, files: u64, ffree: u64, favail: u64, fsid: c_ulong, flag: c_ulong, namemax: c_ulong, type: c_uint, spare: [5]c_int };
 pub fn space(path: []const u8) ?struct { total: u64, free: u64 } {
@@ -419,7 +442,10 @@ pub fn space(path: []const u8) ?struct { total: u64, free: u64 } {
 
 pub fn drives(a: std.mem.Allocator, ms: []const Mount) []Drive {
     var out: std.ArrayList(Drive) = .empty;
-    if (space("/")) |s| out.append(a, .{ .label = "System", .path = "/", .total = s.total, .free = s.free }) catch {};
+    if (space("/")) |s| {
+        const m: Mount = mountOf(ms, "/") orelse .{ .dev = "", .path = "/", .fs = "", .remote = false };
+        out.append(a, .{ .label = "System", .path = "/", .dev = m.dev, .fs = m.fs, .read_only = m.read_only, .model = if (std.mem.startsWith(u8, m.dev, "/dev/")) modelOf(a, m.dev) else "", .total = s.total, .free = s.free }) catch {};
+    }
     var d = std.fs.cwd().openDir("/sys/class/block", .{ .iterate = true }) catch return out.items;
     defer d.close();
     var it = d.iterate();
@@ -449,7 +475,10 @@ pub fn drives(a: std.mem.Allocator, ms: []const Mount) []Drive {
             var hb: [32]u8 = undefined;
             label = std.fmt.allocPrint(a, "{s} {s}", .{ human(sectors * 512, &hb), if (rem) "USB drive" else "drive" }) catch "Drive";
         }
-        var r: Drive = .{ .label = label, .dev = dev, .path = where, .removable = rem, .total = sectors * 512, .ntfs = std.mem.eql(u8, fstype, "ntfs") };
+        var r: Drive = .{ .label = label, .dev = dev, .path = where, .removable = rem, .total = sectors * 512, .ntfs = std.mem.eql(u8, fstype, "ntfs"), .fs = fstype, .model = modelOf(a, dev) };
+        for (ms) |m| if (where.len > 0 and std.mem.eql(u8, m.path, where)) {
+            r.read_only = m.read_only;
+        };
         if (where.len > 0) if (space(where)) |s| {
             r.total = s.total;
             r.free = s.free;
@@ -459,7 +488,7 @@ pub fn drives(a: std.mem.Allocator, ms: []const Mount) []Drive {
     for (ms) |m| {
         if (!m.remote or std.mem.startsWith(u8, m.path, "/run/user/") or std.mem.startsWith(u8, m.fs, "autofs") or std.mem.startsWith(u8, m.path, "/proc") or std.mem.startsWith(u8, m.path, "/sys")) continue;
         if (std.mem.eql(u8, m.fs, "fuse.portal") or std.mem.eql(u8, m.fs, "fuse.lxcfs")) continue;
-        out.append(a, .{ .label = base(m.path), .path = m.path, .remote = true }) catch {};
+        out.append(a, .{ .label = base(m.path), .path = m.path, .remote = true, .dev = m.dev, .fs = m.fs, .read_only = m.read_only }) catch {};
     }
     // Shares and phones connected through gio live in one local folder.
     var gb: [64]u8 = undefined;

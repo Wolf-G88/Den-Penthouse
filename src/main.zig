@@ -200,6 +200,9 @@ fn loop(x: *X) !void {
     var drives_at: i64 = 0;
     var saved = cfg.s;
     var save_at: i64 = 0;
+    var tip_was: ?usize = null;
+    var tip_due = false;
+    var tip_read: i64 = 0;
     var want_w = x.bw;
     var want_h = x.bh;
     while (!app.quitting) {
@@ -230,6 +233,22 @@ fn loop(x: *X) !void {
             if (t.loading > 0) {
                 if (app.now - t.loading < 2100) next = @min(next, t.loading + 2100) else app.dirty = true;
             }
+        }
+        if (ui.tip != tip_was) {
+            tip_was = ui.tip;
+            tip_due = ui.tip != null;
+        }
+        if (tip_due) {
+            const at = ui.tip_since + ui.tip_delay;
+            if (app.now >= at) {
+                tip_due = false;
+                app.dirty = true;
+                // Free space may have changed since the drives were last read.
+                if (app.now - tip_read > 5000) {
+                    tip_read = app.now;
+                    scan.refreshDrives();
+                }
+            } else next = @min(next, at);
         }
         if (drives_at > 0) {
             if (app.now >= drives_at) {
@@ -264,6 +283,7 @@ fn loop(x: *X) !void {
         };
         if (app.dirty and !x.busy) render(x);
         try x.flush();
+        if (ui.tip != tip_was) continue;
         if (x.ev_head < x.events.items.len) continue;
 
         const wait: i32 = if (next == std.math.maxInt(i64)) -1 else @intCast(std.math.clamp(next - std.time.milliTimestamp(), 0, 60_000));

@@ -137,6 +137,7 @@ pub fn draw(px: []u32, w: i32, h: i32) void {
     c = .init(px, w, h);
     hits.clearRetainingCapacity();
     hint = "";
+    tip_now = null;
     thumbs.begin();
     const s = &cfg.s;
     th = if (s.dark) dark else light;
@@ -175,6 +176,11 @@ pub fn draw(px: []u32, w: i32, h: i32) void {
         c.fill(.{ .x = left + half, .y = body.y, .w = 1, .h = body.h }, th.line);
         pane(1, .{ .x = left + half + 1, .y = body.y, .w = right - left - half - 1, .h = body.h });
     } else pane(0, .{ .x = left, .y = body.y, .w = right - left, .h = body.h });
+    if (tip_now != tip) {
+        tip = tip_now;
+        tip_since = app.now;
+    }
+    driveTip(h - foot);
     status(.{ .y = h - foot, .w = w, .h = foot });
     drawToast(w, h - foot);
 
@@ -327,6 +333,55 @@ fn commandBar(r: Rect) void {
     }
 }
 
+/// Drive under the pointer, and since when. The card appears after a moment.
+pub var tip: ?usize = null;
+pub var tip_since: i64 = 0;
+pub const tip_delay = 300;
+var tip_now: ?usize = null;
+var tip_y: i32 = 0;
+
+fn driveTip(h: i32) void {
+    const d = app.drives orelse return;
+    const i = tip orelse return;
+    if (i >= d.list.len or drag_label.len > 0 or app.now - tip_since < tip_delay) return;
+    const v = d.list[i];
+    const known = v.path.len > 0 and v.total > 0;
+    const Row = struct { k: []const u8, v: []const u8 };
+    var rows: [8]Row = undefined;
+    var n: usize = 0;
+    var b: [3][24]u8 = undefined;
+    const used = v.total - @min(v.free, v.total);
+    const pct = if (v.total > 0) @as(f64, @floatFromInt(used)) * 100 / @as(f64, @floatFromInt(v.total)) else 0;
+    const all = [_]Row{
+        .{ .k = "Used", .v = if (known) app.tmp("{s} ({d:.0}%)", .{ fsx.human(used, &b[0]), pct }) else "" },
+        .{ .k = "Free", .v = if (known) fsx.human(v.free, &b[1]) else "" },
+        .{ .k = "Capacity", .v = if (v.total > 0) fsx.human(v.total, &b[2]) else "" },
+        .{ .k = "File system", .v = if (v.fs.len > 0) app.tmp("{s}{s}", .{ v.fs, if (v.read_only) ", read-only" else "" }) else "" },
+        .{ .k = "Location", .v = if (v.path.len > 0) v.path else "Not mounted" },
+        .{ .k = "Device", .v = v.dev },
+        .{ .k = "Model", .v = v.model },
+    };
+    for (all) |q| if (q.v.len > 0) {
+        rows[n] = q;
+        n += 1;
+    };
+    const w = S(310);
+    const hh = S(46) + (if (known) S(14) else 0) + @as(i32, @intCast(n)) * S(22) + S(6);
+    const x = side_area.x + side_area.w + S(6);
+    const y = std.math.clamp(tip_y, S(4), @max(S(4), h - hh - S(4)));
+    c.shade(.{ .x = x + S(3), .y = y + S(4), .w = w, .h = hh }, 0, 60);
+    c.frame(.{ .x = x, .y = y, .w = w, .h = hh }, S(7), th.line, if (cfg.s.dark) th.raised else th.bg);
+    _ = strong(x + S(14), y + S(8), S(26), if (v.label.len > 0) v.label else "Device", th.fg, w - S(28));
+    var ry = y + S(40);
+    if (known) {
+        const bar: Rect = .{ .x = x + S(14), .y = ry, .w = w - S(28), .h = S(6) };
+        c.round(bar, S(3), th.line);
+        c.round(.{ .x = bar.x, .y = bar.y, .w = @intFromFloat(@as(f64, @floatFromInt(bar.w)) * pct / 100), .h = bar.h }, S(3), if (pct > 92) 0xd9534f else accent);
+        ry += S(14);
+    }
+    for (rows[0..n]) |q| ry = fact(x + S(14), ry, w - S(28), q.k, q.v);
+}
+
 pub var side_scroll: i32 = 0;
 pub var side_area: Rect = .{};
 pub var side_total: i32 = 0;
@@ -350,6 +405,14 @@ fn sidebar(r: Rect) void {
         const y0 = y;
         const ic: Icon = if (v.phone) .phone else if (v.remote) .net else if (v.removable) .usb else .drive;
         const on = t.kind == .dir and v.path.len > 0 and std.mem.eql(u8, t.path, v.path);
+        const bar_h: i32 = if (v.path.len > 0 and v.total > 0) S(9) else 0;
+        const whole: Rect = .{ .x = r.x + S(6), .y = y0, .w = r.w - S(12), .h = S(30) + bar_h };
+        if (hot(whole)) {
+            c.frame(whole, S(5), gfx.mix(th.panel, accent, 130), gfx.mix(th.panel, accent, 40));
+            tip_now = i;
+            tip_y = y0;
+        }
+        hit(whole, .drive, i, 0);
         y = row(r, y, ic, if (v.label.len > 0) v.label else "Device", on, v.path, .drive, i);
         if (v.path.len == 0) {
             const mw = text.width("Mount", fs - S(2), false) + S(12);
@@ -388,7 +451,7 @@ fn section(r: Rect, y: i32, s: []const u8) i32 {
 }
 fn row(r: Rect, y: i32, ic: Icon, s: []const u8, on: bool, path: []const u8, act: Act, i: usize) i32 {
     const b: Rect = .{ .x = r.x + S(6), .y = y, .w = r.w - S(12), .h = S(30) };
-    if (on) c.round(b, S(5), gfx.mix(th.panel, accent, 56)) else if (hot(b) or (path.len > 0 and dropping(path))) c.round(b, S(5), th.hover);
+    if (on) c.round(b, S(5), gfx.mix(th.panel, accent, 56)) else if ((hot(b) and act != .drive) or (path.len > 0 and dropping(path))) c.round(b, S(5), th.hover);
     if (on) c.round(.{ .x = b.x, .y = b.y + S(8), .w = S(3), .h = b.h - S(16) }, S(1), accent);
     gfx.icon(&c, ic, b.x + S(9), y + S(7), S(16), if (on) accent else th.dim);
     _ = label(b.x + S(34), y, b.h, s, th.fg, b.w - S(if (act == .drive) 66 else 40));
