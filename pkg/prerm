@@ -1,0 +1,10 @@
+#!/bin/sh
+# Puts back the file manager and picker each person had before.
+set -e
+[ "$1" = remove ] || exit 0
+cd /
+getent passwd | while IFS=: read -r user _ id _ _ home _; do
+    [ -f "$home/.config/penthouse/integration" ] || continue
+    runuser -u "$user" -- env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$home" \
+        XDG_RUNTIME_DIR="/run/user/$id" /usr/bin/penthouse --unsetup --auto >/dev/null </dev/null || true
+done

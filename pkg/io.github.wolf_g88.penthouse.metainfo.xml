@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.wolf_g88.penthouse</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Den Penthouse</name>
+  <summary>The ultimate file manager, small and fast</summary>
+  <developer id="io.github.wolf_g88">
+    <name>Wolf Tech</name>
+  </developer>
+  <description>
+    <p>Den Penthouse is a file manager in one small program. It opens at once, stays light on memory and runs nothing in the background: no indexer, no telemetry.</p>
+    <p>What it does:</p>
+    <ul>
+      <li>Tabs, two panes side by side, and details, list and icon views</li>
+      <li>Copy, move, rename and trash with undo, plus renaming many files at once</li>
+      <li>Fast filter and search through subfolders, by name, size, type or text</li>
+      <li>Picture and video thumbnails with a preview pane</li>
+      <li>Duplicate finder, folder sizes and SHA-256 checksums</li>
+      <li>Drives, network folders and phones in the sidebar, mounted only when you ask</li>
+      <li>File picker and "show in folder" for other programs</li>
+    </ul>
+  </description>
+  <url type="homepage">https://github.com/Wolf-G88/Den-Penthouse</url>
+  <url type="bugtracker">https://github.com/Wolf-G88/Den-Penthouse/issues</url>
+  <url type="vcs-browser">https://github.com/Wolf-G88/Den-Penthouse</url>
+  <launchable type="desktop-id">penthouse.desktop</launchable>
+  <icon type="stock">penthouse</icon>
+  <categories>
+    <category>System</category>
+    <category>FileTools</category>
+    <category>FileManager</category>
+  </categories>
+  <keywords>
+    <keyword>files</keyword>
+    <keyword>folders</keyword>
+    <keyword>browse</keyword>
+  </keywords>
+  <provides>
+    <binary>penthouse</binary>
+    <mediatype>inode/directory</mediatype>
+  </provides>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <branding>
+    <color type="primary" scheme_preference="light">#2f95ff</color>
+    <color type="primary" scheme_preference="dark">#0f131b</color>
+  </branding>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.2.3" date="2026-12-22">
+      <description>
+        <p>Available from its own software repository, so it installs and updates through Discover and apt.</p>
+      </description>
+    </release>
+    <release version="0.2.2" date="2026-12-22">
+      <description>
+        <p>Open source under the MIT license. Software centers show the name, publisher, license and logo. An open window says when a newer version has been installed.</p>
+      </description>
+    </release>
+    <release version="0.2.1" date="2026-12-22">
+      <description>
+        <p>Files can be dragged onto web pages and other programs on Wayland desktops. App information for software centers.</p>
+      </description>
+    </release>
+    <release version="0.2.0" date="2026-12-22">
+      <description>
+        <p>Default file manager on install, file picker for other programs, and "show in folder".</p>
+      </description>
+    </release>
+    <release version="0.1.1" date="2026-12-22">
+      <description>
+        <p>Drive details when pointing at a drive.</p>
+      </description>
+    </release>
+    <release version="0.1.0" date="2026-12-22">
+      <description>
+        <p>First version.</p>
+      </description>
+    </release>
+  </releases>
+</component>
