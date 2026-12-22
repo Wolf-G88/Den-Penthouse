@@ -9,12 +9,13 @@ bin="$HOME/.local/bin"
 share="${XDG_DATA_HOME:-$HOME/.local/share}"
 if [ "$1" = remove ]; then
     "$bin/penthouse" --unsetup --auto 2>/dev/null || true
-    rm -f "$bin/penthouse" "$share/applications/penthouse.desktop"
+    rm -f "$bin/penthouse" "$share/applications/penthouse.desktop" "$share/metainfo/io.github.wolf_g88.penthouse.metainfo.xml"
     for s in 16 22 24 32 48 64 128 256 512; do rm -f "$share/icons/hicolor/${s}x$s/apps/penthouse.png"; done
     echo "Removed. Settings are still in ~/.config/penthouse"
     exit 0
 fi
-mkdir -p "$bin" "$share/applications"
+mkdir -p "$bin" "$share/applications" "$share/metainfo"
+install -m 644 "$here/io.github.wolf_g88.penthouse.metainfo.xml" "$share/metainfo/"
 install -m 755 "$here/penthouse" "$bin/penthouse"
 sed "s|^Exec=penthouse|Exec=\"$bin/penthouse\"|" "$here/penthouse.desktop" > "$share/applications/penthouse.desktop"
 for s in 16 22 24 32 48 64 128 256 512; do

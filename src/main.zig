@@ -390,6 +390,10 @@ fn loop(x: *X) !void {
         if (gesture == .band or gesture == .drag) if (autoScroll()) {
             next = @min(next, app.now + 16);
         };
+        if (out_win != 0) {
+            if (app.now >= out_beat) askAgain(x);
+            next = @min(next, out_beat);
+        }
         if (app.dirty and !x.busy) render(x);
         try x.flush();
         if (ui.tip != tip_was) continue;
@@ -1191,6 +1195,12 @@ var out_win: u32 = 0;
 var out_ok = false;
 var out_wait = false;
 var out_pos: ?[2]i32 = null;
+var out_last: [2]i32 = .{ 0, 0 };
+var out_time: u32 = 0;
+var out_beat: i64 = 0; // when to ask again
+/// The button is up but the other side hasn't said yes yet; wait until then.
+var out_until: i64 = 0;
+const beat = 60;
 
 fn motion(x: *X, px: i32, py: i32, rx: i32, ry: i32, state: u16, time: u32) void {
     const before = if (ui.hitAt(ui.mx, ui.my)) |h| h.r else gfx.Rect{};
@@ -1224,6 +1234,7 @@ fn unscale(v: i32) i32 {
 
 fn startDrag(x: *X, t: *app.Tab) void {
     if (t.nsel == 0) return;
+    leaveOut(x);
     _ = drag_arena.reset(.free_all);
     const a = drag_arena.allocator();
     const l = app.chosen();
@@ -1231,6 +1242,9 @@ fn startDrag(x: *X, t: *app.Tab) void {
     for (l, 0..) |p, i| dragging[i] = a.dupe(u8, p) catch return;
     gesture = .drag;
     click_clears = null;
+    // The list lives in a property: KDE reads the empty places in the short
+    // form as a nameless type, and then the drop is refused.
+    x.setProp(x.win, x.atom("XdndTypeList"), 4, 32, std.mem.asBytes(&x.atom("text/uri-list")));
     x.own(x.atom("XdndSelection"), 0);
     x.setCursor(.grab);
 }
@@ -1303,16 +1317,48 @@ fn dragMove(x: *X, px: i32, py: i32, rx: i32, ry: i32, state: u16, time: u32) vo
             out_win = w;
             out_ok = false;
             out_wait = false;
-            x.clientMsg(w, w, x.atom("XdndEnter"), .{ x.win, 5 << 24, x.atom("text/uri-list"), 0, 0 });
+            // KDE on Wayland tells the program below which actions we allow at
+            // the moment we enter, and only learns them from a position. So its
+            // stand-in window gets one first, or browsers refuse every file.
+            if (standIn(x, w)) x.clientMsg(w, w, x.atom("XdndPosition"), .{ x.win, 0, X.pk(ry, rx), time, x.atom("XdndActionCopy") });
+            x.clientMsg(w, w, x.atom("XdndEnter"), .{ x.win, 5 << 24 | 1, x.atom("text/uri-list"), 0, 0 });
         }
     }
     if (out_win != 0) {
-        if (out_wait) out_pos = .{ rx, ry } else sendPos(x, rx, ry, time);
+        if (out_wait) {
+            out_pos = .{ rx, ry };
+            out_time = time;
+        } else sendPos(x, rx, ry, time);
     }
+}
+/// Whether `w` stands in for a Wayland window: it takes drops but carries none
+/// of the names a program's own window has.
+fn standIn(x: *X, w: u32) bool {
+    if (posix.getenv("WAYLAND_DISPLAY") == null) return false;
+    const p = (x.getProp(w, 67, false) catch return false) orelse return true; // WM_CLASS
+    gpa.free(p.data);
+    return false;
+}
+/// While the pointer rests over another program, ask again now and then: its
+/// first answers often come before it has looked at what we carry.
+fn askAgain(x: *X) void {
+    if (out_until != 0 and app.now >= out_until) return leaveOut(x);
+    out_beat = app.now + beat;
+    if (!out_wait or out_until != 0) sendPos(x, out_last[0], out_last[1], out_time);
+}
+fn dropOut(x: *X, time: u32) void {
+    x.clientMsg(out_win, out_win, x.atom("XdndDrop"), .{ x.win, 0, time, 0, 0 });
+    out_win = 0;
+    out_ok = false;
+    out_wait = false;
+    out_until = 0;
 }
 fn sendPos(x: *X, rx: i32, ry: i32, time: u32) void {
     out_wait = true;
     out_pos = null;
+    out_last = .{ rx, ry };
+    out_time = time;
+    out_beat = app.now + beat;
     x.clientMsg(out_win, out_win, x.atom("XdndPosition"), .{ x.win, 0, X.pk(ry, rx), time, x.atom("XdndActionCopy") });
 }
 fn leaveOut(x: *X) void {
@@ -1320,6 +1366,7 @@ fn leaveOut(x: *X) void {
     out_win = 0;
     out_ok = false;
     out_wait = false;
+    out_until = 0;
 }
 fn cancelDrag(x: *X) void {
     leaveOut(x);
@@ -1351,9 +1398,10 @@ fn release(x: *X, ev: *const X.Raw) void {
     const was = gesture;
     if (was == .drag) {
         if (out_win != 0) {
-            if (out_ok) x.clientMsg(out_win, out_win, x.atom("XdndDrop"), .{ x.win, 0, X.u32At(ev, 4), 0, 0 }) else leaveOut(x);
-            out_win = 0;
-            out_wait = false;
+            if (out_ok) dropOut(x, X.u32At(ev, 4)) else {
+                out_until = app.now + 500;
+                out_time = X.u32At(ev, 4);
+            }
         } else if (ui.drop_path.len > 0) dropped(dragging, app.frame.allocator().dupe(u8, ui.drop_path) catch return, X.u16At(ev, 28));
         return endDrag(x);
     }
@@ -1383,7 +1431,9 @@ fn clientMessage(x: *X, ev: *const X.Raw) !void {
         if (d0 != out_win) return;
         out_ok = X.u32At(ev, 16) & 1 != 0;
         out_wait = false;
-        if (out_pos) |p| sendPos(x, p[0], p[1], 0);
+        if (out_until != 0) {
+            if (out_ok) dropOut(x, out_time);
+        } else if (out_pos) |p| sendPos(x, p[0], p[1], out_time);
     } else if (ty == x.atom("XdndEnter")) {
         in_src = d0;
         in_ok = false;
