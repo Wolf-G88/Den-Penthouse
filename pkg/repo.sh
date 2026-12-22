@@ -18,7 +18,7 @@ if [ -e "$out/pool/${deb##*/}" ] && ! cmp -s "$deb" "$out/pool/${deb##*/}"; then
     echo "$v is already published with other contents; raise the version"; exit 1
 fi
 cp "$deb" "$out/pool/"
-rm -rf "$out/dists"
+[ ! -d "$out/dists" ] || find "$out/dists" -type f -not -path "*/by-hash/*" -delete
 main=$out/dists/stable/main; mkdir -p "$main/binary-amd64" "$main/dep11"
 (cd "$out" && apt-ftparchive packages pool) > "$main/binary-amd64/Packages"
 
@@ -31,12 +31,15 @@ for s in 64x64 128x128; do
     mkdir "$d/$s"; cp "$d/usr/share/swcatalog/icons/den-penthouse/$s/penthouse.png" "$d/$s/den-penthouse_penthouse.png"
     tar -C "$d/$s" --owner=0 --group=0 -cf "$main/dep11/icons-$s.tar" .
 done
-for f in "$main"/*/*; do gzip -9nk "$f"; done
+for f in "$main"/*/*; do [ -d "$f" ] || gzip -9nk "$f"; done
 
 # Copies named after their contents, so a half refreshed web cache can't give
-# someone lists that don't match.
+# someone lists that don't match. Older ones stay for the same reason.
 for f in "$main"/*/*; do
-    h=$(sha256sum "$f" | cut -d' ' -f1); mkdir -p "${f%/*}/by-hash/SHA256"; cp "$f" "${f%/*}/by-hash/SHA256/$h"
+    [ -f "$f" ] || continue
+    for n in 256 512; do
+        h=$(sha${n}sum "$f" | cut -d' ' -f1); b=${f%/*}/by-hash/SHA$n; mkdir -p "$b"; cp "$f" "$b/$h"
+    done
 done
 o=APT::FTPArchive::Release
 apt-ftparchive -o $o::Origin="Den Penthouse" -o $o::Label="Den Penthouse" -o $o::Suite=stable -o $o::Codename=stable \
