@@ -9,6 +9,7 @@ const ops = @import("ops.zig");
 const scan = @import("scan.zig");
 const cfg = @import("config.zig");
 const gfx = @import("gfx.zig");
+const chooser = @import("chooser.zig");
 pub const gpa = std.heap.smp_allocator;
 pub const Entry = fsx.Entry;
 const List = std.ArrayList;
@@ -146,6 +147,7 @@ pub const Tab = struct {
     err: []const u8 = "",
     want: []const u8 = "", // name to select once it shows up
     want_rename: bool = false,
+    also: List([]const u8) = .empty, // more names to select along with `want`
     nsel: usize = 0,
     sel_bytes: u64 = 0,
     reload_at: i64 = 0,
@@ -295,6 +297,7 @@ pub fn tabsChanged() void {
         if (linux.E.init(rc) == .SUCCESS) pn.wd = @intCast(rc);
     }
     if (headless or panes[side].tabs.items.len == 0) return;
+    if (chooser.on) return;
     x.setTitle(tmp("{s} - Den Penthouse", .{cur().title()}));
     if (cfg.s.restore_tabs) {
         var o: List(u8) = .empty;
@@ -359,6 +362,13 @@ fn findWanted(t: *Tab) void {
         if (!std.mem.eql(u8, t.all.items[k].name, t.want)) continue;
         t.want = "";
         selectOnly(t, i);
+        if (t.also.items.len > 0) {
+            for (t.also.items) |n| for (t.all.items) |*e| if (std.mem.eql(u8, e.name, n)) {
+                e.selected = true;
+            };
+            t.also.clearRetainingCapacity();
+            count(t);
+        }
         if (t.want_rename) {
             t.want_rename = false;
             startRename();
@@ -478,7 +488,7 @@ pub fn arrange(t: *Tab) void {
     t.vis.clearRetainingCapacity();
     t.vis.ensureTotalCapacity(gpa, t.all.items.len) catch return;
     for (t.all.items, 0..) |*e, i| {
-        if (!q.name(e.name, e.dir) or (q.sized() and (e.dir or e.size < q.min or e.size > q.max))) {
+        if (!chooser.shows(e.name, e.dir) or !q.name(e.name, e.dir) or (q.sized() and (e.dir or e.size < q.min or e.size > q.max))) {
             e.selected = false;
             continue;
         }
@@ -529,6 +539,8 @@ pub fn selectOnly(t: *Tab, i: usize) void {
     t.anchor = i;
     t.reveal = true;
     count(t);
+    // Clicking a file while saving takes over its name.
+    if (chooser.saving() and i < t.vis.items.len and !t.at(i).dir) chooser.name.set(t.at(i).name);
 }
 pub fn selectTo(t: *Tab, i: usize, add: bool) void {
     if (!add) clearSel(t);
@@ -558,7 +570,7 @@ pub fn one() ?*Entry {
 
 // ---------------------------------------------------------------- messages, overlays
 
-pub const Focus = enum { list, address, search, rename, pick, field };
+pub const Focus = enum { list, address, search, rename, pick, field, name };
 pub var focus: Focus = .list;
 pub var address: Edit = .{};
 pub var rename: Edit = .{};
@@ -568,7 +580,7 @@ var rename_from: []const u8 = "";
 pub var fields: [3]Edit = .{ .{}, .{}, .{} };
 pub var field: usize = 0;
 
-pub const Overlay = enum { none, menu, picker, confirm, props, batch, settings, connect, about };
+pub const Overlay = enum { none, menu, picker, confirm, props, batch, settings, connect, about, types };
 pub var overlay: Overlay = .none;
 pub var sel_row: usize = 0;
 pub var pick_scroll: usize = 0;
@@ -593,12 +605,12 @@ pub fn close() void {
     dirty = true;
 }
 
-pub const Confirm = enum { delete, empty, run };
+pub const Confirm = enum { delete, empty, run, replace };
 pub var confirm: Confirm = .delete;
 pub var confirm_text: []const u8 = "";
 pub var confirm_paths: [][]const u8 = &.{};
 var confirm_arena: std.heap.ArenaAllocator = .init(gpa);
-fn askConfirm(k: Confirm, paths: []const []const u8, comptime f: []const u8, args: anytype) void {
+pub fn askConfirm(k: Confirm, paths: []const []const u8, comptime f: []const u8, args: anytype) void {
     _ = confirm_arena.reset(.free_all);
     const a = confirm_arena.allocator();
     const l = a.alloc([]const u8, paths.len) catch return;
@@ -626,6 +638,7 @@ pub fn confirmed() void {
             ops.submit(j);
         },
         .run => _ = fsx.launch(confirm_paths, home),
+        .replace => chooser.finish(confirm_paths),
     }
 }
 
@@ -715,6 +728,14 @@ pub fn can(c: Cmd) bool {
     const t = cur();
     const n = t.nsel;
     const plain = t.kind == .dir;
+    // The picker keeps to finding and naming things.
+    if (chooser.on) switch (c) {
+        .open, .new_folder, .rename, .undo, .copy_path, .properties, .back, .forward, .up, .home, .refresh, .address, .find, .search_all => {},
+        .preview, .sidebar, .hidden, .view_details, .view_list, .view_icons, .bigger, .smaller, .quit => {},
+        .sort_name, .sort_size, .sort_kind, .sort_date, .group_none, .group_kind, .group_date => {},
+        .select_all, .invert => return chooser.multiple,
+        else => return false,
+    };
     return switch (c) {
         .open, .copy, .copy_path, .copy_other, .send_to => n > 0,
         .properties => n > 0 or plain,
@@ -771,6 +792,7 @@ pub fn run(c: Cmd) void {
     switch (c) {
         .open => {
             const l = chosen();
+            if (chooser.on and !(l.len == 1 and one().?.dir)) return chooser.accept();
             if (l.len > 12) return say("Select 12 or fewer items to open at once", .{});
             const e = one();
             if (e != null and e.?.dir) return openDir(t, e.?);

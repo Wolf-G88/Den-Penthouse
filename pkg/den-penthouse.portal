@@ -1,0 +1,4 @@
+[portal]
+DBusName=org.freedesktop.impl.portal.desktop.penthouse
+Interfaces=org.freedesktop.impl.portal.FileChooser;
+UseIn=KDE;GNOME;ubuntu;XFCE;LXQt;LXDE;MATE;X-Cinnamon;Budgie;Pantheon;COSMIC;Unity;Deepin;sway;Hyprland;wlroots;river;niri;i3;

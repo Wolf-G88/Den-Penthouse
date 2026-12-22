@@ -12,7 +12,10 @@ r=$d/deb; chmod 755 "$d"
 install -Dm 755 dist/penthouse "$r/usr/bin/penthouse"
 install -Dm 644 pkg/penthouse.desktop "$r/usr/share/applications/penthouse.desktop"
 for f in pkg/icons/*.png; do s=$(basename "$f" .png); install -Dm 644 "$f" "$r/usr/share/icons/hicolor/${s}x$s/apps/penthouse.png"; done
+install -Dm 644 pkg/den-penthouse.portal "$r/usr/share/xdg-desktop-portal/portals/den-penthouse.portal"
+install -Dm 644 pkg/picker.service "$r/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.penthouse.service"
 mkdir -p "$r/DEBIAN"
+install -m 755 pkg/postinst pkg/prerm "$r/DEBIAN/"
 cat > "$r/DEBIAN/control" <<C
 Package: den-penthouse
 Version: $v
@@ -22,7 +25,7 @@ Section: utils
 Priority: optional
 Installed-Size: $(du -sk "$r/usr" | cut -f1)
 Recommends: fonts-dejavu-core | fonts-noto-core, xdg-utils, udisks2, zip, unzip
-Suggests: ntfs-3g, gvfs-backends, gvfs-fuse, ffmpegthumbnailer | ffmpeg, poppler-utils, librsvg2-bin, 7zip
+Suggests: xdg-desktop-portal, ntfs-3g, gvfs-backends, gvfs-fuse, ffmpegthumbnailer | ffmpeg, poppler-utils, librsvg2-bin, 7zip
 Description: small, fast file manager
  Den Penthouse is a file manager in one static program: tabs, two panes,
  previews, search, duplicate finder and undo, with no background services.

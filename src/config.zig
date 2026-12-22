@@ -33,6 +33,8 @@ pub const Settings = struct {
 };
 
 pub var s: Settings = .{};
+/// The picker window reads settings but never changes them.
+pub var frozen = false;
 pub var pins: std.ArrayList([]const u8) = .empty;
 var dir: []const u8 = "";
 
@@ -130,6 +132,7 @@ pub fn write(name: []const u8, data: []const u8) void {
     std.fs.cwd().rename(t, p) catch {};
 }
 pub fn save() void {
+    if (frozen) return;
     var ar = std.heap.ArenaAllocator.init(gpa);
     defer ar.deinit();
     write("penthouse.conf", render(ar.allocator()) catch return);

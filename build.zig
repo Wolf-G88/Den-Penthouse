@@ -1,6 +1,6 @@
 const std = @import("std");
 
-pub const version = "0.1.1";
+pub const version = "0.2.0";
 
 pub fn build(b: *std.Build) void {
     // Fully static (musl) and baseline x86-64, so one file runs on any distro.
@@ -17,6 +17,7 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
     });
     mod.addOptions("options", opts);
+    mod.addAnonymousImport("portal", .{ .root_source_file = b.path("pkg/den-penthouse.portal") });
     mod.addCSourceFile(.{ .file = b.path("vendor/stb.c"), .flags = &.{ "-O2", "-fno-sanitize=undefined" } });
     const exe = b.addExecutable(.{ .name = "penthouse", .root_module = mod });
     b.installArtifact(exe);
@@ -32,6 +33,7 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
     });
     tmod.addCSourceFile(.{ .file = b.path("vendor/stb.c"), .flags = &.{ "-O2", "-fno-sanitize=undefined" } });
+    tmod.addAnonymousImport("portal", .{ .root_source_file = b.path("pkg/den-penthouse.portal") });
     const tests = b.addTest(.{ .root_module = tmod });
     b.step("test", "Run the file operation tests").dependOn(&b.addRunArtifact(tests).step);
 }

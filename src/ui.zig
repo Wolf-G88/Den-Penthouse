@@ -9,13 +9,15 @@ const scan = @import("scan.zig");
 const cfg = @import("config.zig");
 const thumbs = @import("thumbs.zig");
 const app = @import("app.zig");
+const chooser = @import("chooser.zig");
+const setup = @import("setup.zig");
 const Rect = gfx.Rect;
 const Icon = gfx.Icon;
 const Cmd = app.Cmd;
 
 pub const Act = enum {
     none, tab, tab_close, tab_new, crumb, address, search, search_go, search_clear, cmd, place, trash, recent, pin, drive, eject, header, item, bg, scroll,
-    split_side, split_preview, menu_item, pick, overlay, dismiss, field, yes, no, answer, answer_all, mode, hash, toggle, accent, slider, scale, undo, cancel_job, rename, connect, batch, status_slider, copy_hash,
+    split_side, split_preview, menu_item, pick, overlay, dismiss, field, yes, no, answer, answer_all, mode, hash, toggle, accent, slider, scale, undo, cancel_job, rename, connect, batch, status_slider, copy_hash, name, accept, refuse, types, type_pick, choice, default_app,
 };
 pub const Hit = struct { r: Rect, act: Act, i: usize = 0, pane: usize = 0 };
 pub var hits: std.ArrayList(Hit) = .empty;
@@ -152,7 +154,8 @@ pub fn draw(px: []u32, w: i32, h: i32) void {
     toolbar(.{ .w = w, .h = S(46) });
     commandBar(.{ .y = S(46), .w = w, .h = S(38) });
     c.fill(.{ .y = top - 1, .w = w, .h = 1 }, th.line);
-    const foot = S(28);
+    const bar = if (chooser.on) S(if (chooser.choices.items.len > 0) 94 else 54) else 0;
+    const foot = S(28) + bar;
     const body: Rect = .{ .y = top, .w = w, .h = h - top - foot };
     var left: i32 = 0;
     var right: i32 = w;
@@ -181,7 +184,8 @@ pub fn draw(px: []u32, w: i32, h: i32) void {
         tip_since = app.now;
     }
     driveTip(h - foot);
-    status(.{ .y = h - foot, .w = w, .h = foot });
+    status(.{ .y = h - foot, .w = w, .h = S(28) });
+    if (chooser.on) chooserBar(.{ .y = h - bar, .w = w, .h = bar });
     drawToast(w, h - foot);
 
     if (question) |q| {
@@ -199,6 +203,7 @@ pub fn draw(px: []u32, w: i32, h: i32) void {
             .settings => settingsBox(),
             .connect => connectBox(),
             .about => aboutBox(),
+            .types => typesBox(),
         }
     }
     if (drag_label.len > 0) {
@@ -222,7 +227,7 @@ fn toolbar(r: Rect) void {
     }
     x += S(4);
     const sw = std.math.clamp(@divTrunc(r.w, 4), S(110), S(280));
-    const a: Rect = .{ .x = x, .y = y, .w = r.w - x - sw - S(56), .h = bh };
+    const a: Rect = .{ .x = x, .y = y, .w = r.w - x - sw - S(if (chooser.on) 16 else 56), .h = bh };
     if (app.focus == .address) field(a, &app.address, true, "", false, .address, 0) else {
         c.frame(a, S(5), th.line, th.field);
         hit(a, .address, 0, 0);
@@ -241,7 +246,7 @@ fn toolbar(r: Rect) void {
         gfx.icon(&c, .close, cr.x + S(7), cr.y + S(9), S(14), if (hot(cr)) th.fg else th.dim);
         hit(cr, .search_clear, 0, 0);
     }
-    iconButton(.{ .x = r.w - S(40), .y = y, .w = S(32), .h = bh }, .menu, .palette, false);
+    if (!chooser.on) iconButton(.{ .x = r.w - S(40), .y = y, .w = S(32), .h = bh }, .menu, .palette, false);
 }
 
 fn breadcrumbs(a: Rect, t: *app.Tab) void {
@@ -311,6 +316,8 @@ fn commandBar(r: Rect) void {
     var x = S(8);
     const left = [_]?struct { Icon, Cmd }{ .{ .folder, .new_folder }, .{ .document, .new_file }, null, .{ .cut, .cut }, .{ .copy, .copy }, .{ .paste, .paste }, .{ .rename, .rename }, .{ .trash, .trash }, null, .{ .undo, .undo }, .{ .code, .terminal } };
     for (left) |o| {
+        // The picker only shows what works in it.
+        if (chooser.on) if (o == null or (o.?[1] != .new_folder and o.?[1] != .rename and o.?[1] != .undo)) continue;
         if (o) |v| {
             iconButton(.{ .x = x, .y = y, .w = b, .h = b }, v[0], v[1], false);
             // The folder glyph is solid; recolour it to match its neighbours.
@@ -328,6 +335,7 @@ fn commandBar(r: Rect) void {
     };
     for (right, 0..) |v, i| {
         if (rx < x) break;
+        if (chooser.on and v[1] == .dual) continue;
         iconButton(.{ .x = rx, .y = y, .w = b, .h = b }, v[0], v[1], v[2]);
         rx -= b + S(if (i == 2) 13 else 3);
     }
@@ -394,7 +402,7 @@ fn sidebar(r: Rect) void {
     var y = r.y + S(8) - side_scroll;
     const t = app.cur();
     for (app.places.items, 0..) |p, i| y = row(r, y, p.icon, p.label, t.kind == .dir and std.mem.eql(u8, t.path, p.path), p.path, .place, i);
-    y = row(r, y, .trash, "Trash", t.kind == .trash, "\x00trash", .trash, 0);
+    if (!chooser.on) y = row(r, y, .trash, "Trash", t.kind == .trash, "\x00trash", .trash, 0);
     if (cfg.s.recent) y = row(r, y, .clock, "Recent", t.kind == .recent, "", .recent, 0);
     if (cfg.pins.items.len > 0) {
         y = section(r, y, "Favorites");
@@ -467,14 +475,15 @@ fn pane(p: usize, r: Rect) void {
     const active = p == app.side;
     hit(r, .bg, 0, p);
     // Tabs
-    const thh = S(34);
-    c.fill(.{ .x = r.x, .y = r.y, .w = r.w, .h = thh }, th.panel);
+    // One place at a time in the picker, so no tabs.
+    const thh = if (chooser.on) 0 else S(34);
+    if (thh > 0) c.fill(.{ .x = r.x, .y = r.y, .w = r.w, .h = thh }, th.panel);
     const n: i32 = @intCast(pn.tabs.items.len);
     const tw = @max(S(40), @min(S(190), @divTrunc(r.w - S(40), n)));
     const first: i32 = @max(0, @as(i32, @intCast(pn.active)) + 1 - @max(1, @divTrunc(r.w - S(40), tw)));
     var x = r.x + S(4);
     for (pn.tabs.items, 0..) |q, i| {
-        if (i < first) continue;
+        if (i < first or thh == 0) continue;
         if (x + tw > r.x + r.w - S(34)) break;
         const b: Rect = .{ .x = x, .y = r.y + S(4), .w = tw - S(3), .h = thh - S(4) };
         const on = i == pn.active;
@@ -494,9 +503,11 @@ fn pane(p: usize, r: Rect) void {
         x += tw;
     }
     const plus: Rect = .{ .x = x, .y = r.y + S(6), .w = S(26), .h = S(24) };
-    if (hot(plus)) c.round(plus, S(4), th.hover);
-    gfx.icon(&c, .plus, plus.x + S(6), plus.y + S(5), S(14), th.dim);
-    hit(plus, .tab_new, 0, p);
+    if (thh > 0) {
+        if (hot(plus)) c.round(plus, S(4), th.hover);
+        gfx.icon(&c, .plus, plus.x + S(6), plus.y + S(5), S(14), th.dim);
+        hit(plus, .tab_new, 0, p);
+    }
 
     var a: Rect = .{ .x = r.x, .y = r.y + thh, .w = r.w, .h = r.h - thh };
     if (t.kind == .trash and t.all.items.len > 0) {
@@ -614,7 +625,7 @@ fn items(a: Rect, t: *app.Tab, p: usize, active: bool) void {
     if (dropping("\x00here") and active) c.shade(a, accent, 16);
 
     if (t.vis.items.len == 0) {
-        const s = if (t.loading != 0) (if (app.now - t.loading > 2000) "This place isn't answering. You can keep working and come back" else "Loading…") else if (t.err.len > 0) app.tmp("Can't open this folder: {s}", .{t.err}) else if (t.filter.buf.items.len > 0) "Nothing matches the filter. Press Enter to search subfolders" else if (t.search) |q| (if (q.done.load(.acquire)) (if (t.dups) "No duplicate files found" else "Nothing found") else "Searching…") else if (t.kind == .trash) "Trash is empty" else "This folder is empty";
+        const s = if (t.loading != 0) (if (app.now - t.loading > 2000) "This place isn't answering. You can keep working and come back" else "Loading…") else if (t.err.len > 0) app.tmp("Can't open this folder: {s}", .{t.err}) else if (t.filter.buf.items.len > 0) "Nothing matches the filter. Press Enter to search subfolders" else if (chooser.on and t.all.items.len > 0) (if (chooser.mode == .folder) "No folders in here" else "No files of this type here") else if (t.search) |q| (if (q.done.load(.acquire)) (if (t.dups) "No duplicate files found" else "Nothing found") else "Searching…") else if (t.kind == .trash) "Trash is empty" else "This folder is empty";
         centered(.{ .x = a.x + S(10), .y = a.y + @divTrunc(a.h, 3), .w = a.w - S(20), .h = S(30) }, s, th.dim, false);
         return;
     }
@@ -1037,10 +1048,11 @@ fn para(x: i32, y0: i32, w: i32, s: []const u8, col: u32) i32 {
 
 fn confirmBox() void {
     const run = app.confirm == .run;
-    const r = box(S(430), S(180), if (run) "Run a program" else if (app.confirm == .empty) "Empty trash" else "Delete permanently");
+    const over = app.confirm == .replace;
+    const r = box(S(430), S(180), if (run) "Run a program" else if (over) "Replace the file" else if (app.confirm == .empty) "Empty trash" else "Delete permanently");
     _ = para(r.x + S(20), r.y + S(50), r.w - S(40), app.confirm_text, th.fg);
     button(.{ .x = r.x + r.w - S(230), .y = r.y + r.h - S(48), .w = S(100), .h = S(32) }, "Cancel", false, .no, 0);
-    button(.{ .x = r.x + r.w - S(120), .y = r.y + r.h - S(48), .w = S(100), .h = S(32) }, if (run) "Run" else "Delete", true, .yes, 0);
+    button(.{ .x = r.x + r.w - S(120), .y = r.y + r.h - S(48), .w = S(100), .h = S(32) }, if (run) "Run" else if (over) "Replace" else "Delete", true, .yes, 0);
 }
 
 fn conflict(q: ops.Question) void {
@@ -1152,6 +1164,79 @@ fn batchBox() void {
     button(.{ .x = r.x + r.w - S(110), .y = r.y + r.h - S(48), .w = S(90), .h = S(32) }, "Rename", bad == null, .batch, 0);
 }
 
+/// Name, file type and the two buttons of the file picker.
+fn chooserBar(r: Rect) void {
+    c.fill(r, th.panel);
+    c.fill(.{ .y = r.y, .w = r.w, .h = 1 }, th.line);
+    var y = r.y + S(11);
+    if (chooser.choices.items.len > 0) {
+        var x = S(14);
+        for (chooser.choices.items, 0..) |*q, i| {
+            if (q.options.len == 0) {
+                check(x, y, q.label, std.mem.eql(u8, q.value, "true"), .choice, i);
+                x += text.width(q.label, fs, false) + S(50);
+            } else {
+                x += label(x, y, S(30), q.label, th.dim, S(220)) + S(8);
+                const s = chooser.choiceLabel(q);
+                const w = @min(text.width(s, fs, false), S(240)) + S(24);
+                button(.{ .x = x, .y = y, .w = w, .h = S(30) }, s, false, .choice, i);
+                x += w + S(20);
+            }
+        }
+        y += S(40);
+    }
+    var right = r.w - S(14);
+    const ok = chooser.accept_label;
+    const ow = std.math.clamp(text.width(ok, fs, true) + S(32), S(92), S(200));
+    button(.{ .x = right - ow, .y = y, .w = ow, .h = S(32) }, ok, true, .accept, 0);
+    right -= ow + S(8);
+    button(.{ .x = right - S(84), .y = y, .w = S(84), .h = S(32) }, "Cancel", false, .refuse, 0);
+    right -= S(84) + S(12);
+    if (chooser.filters.items.len > 0) {
+        const n = chooser.filters.items[chooser.filter].name;
+        const w = std.math.clamp(text.width(n, fs, false) + S(40), S(90), @min(S(230), @divTrunc(r.w, 4)));
+        const q: Rect = .{ .x = right - w, .y = y, .w = w, .h = S(32) };
+        c.frame(q, S(5), th.line, if (hot(q)) th.hover else th.raised);
+        _ = label(q.x + S(12), q.y, q.h, n, th.fg, w - S(34));
+        // A small arrow pointing down.
+        const ax = q.x + w - S(18);
+        for (0..@intCast(S(5))) |k| c.fill(.{ .x = ax - S(4) + @as(i32, @intCast(k)), .y = q.y + S(14) + @as(i32, @intCast(k)), .w = @max(1, S(9) - 2 * @as(i32, @intCast(k))), .h = 1 }, th.dim);
+        hit(q, .types, 0, 0);
+        types_at = q;
+        right -= w + S(12);
+    }
+    const x = S(14);
+    if (chooser.mode == .save) {
+        const w = label(x, y, S(32), "Name", th.dim, S(80)) + S(10);
+        field(.{ .x = x + w, .y = y, .w = right - x - w, .h = S(32) }, &chooser.name, app.focus == .name, "File name", false, .name, 0);
+        return;
+    }
+    const t = app.cur();
+    const e = app.one();
+    const s = if (t.nsel > 1) app.tmp("{d} selected", .{t.nsel}) else if (e != null and (e.?.dir or chooser.mode == .open)) e.?.name else if (chooser.mode == .open) chooser.title else app.tmp("{s}: {s}", .{ chooser.title, t.title() });
+    _ = label(x, y, S(32), s, if (t.nsel > 0) th.fg else th.dim, right - x);
+}
+var types_at: Rect = .{};
+fn typesBox() void {
+    const n: i32 = @intCast(@min(chooser.filters.items.len, 14));
+    hits.clearRetainingCapacity();
+    hit(.{ .w = c.w, .h = c.h }, .dismiss, 0, 0);
+    var w = types_at.w;
+    for (chooser.filters.items) |f| w = @max(w, @min(text.width(f.name, fs, false) + S(28), S(420)));
+    const r: Rect = .{ .x = @max(S(4), @min(types_at.x, c.w - w - S(4))), .y = types_at.y - n * S(30) - S(12), .w = w, .h = n * S(30) + S(8) };
+    c.frame(r, S(6), th.line, th.raised);
+    hit(r, .overlay, 0, 0);
+    // Keep the current one in view when there are very many.
+    const total = chooser.filters.items.len;
+    const first = if (app.sel_row >= 14) @min(app.sel_row - 13, total - 14) else 0;
+    for (first..@min(total, first + 14)) |i| {
+        const q: Rect = .{ .x = r.x + S(4), .y = r.y + S(4) + @as(i32, @intCast(i - first)) * S(30), .w = r.w - S(8), .h = S(30) };
+        if (hot(q) or i == app.sel_row) c.round(q, S(4), th.hover);
+        _ = label(q.x + S(10), q.y, q.h, chooser.filters.items[i].name, if (i == chooser.filter) accent else th.fg, q.w - S(16));
+        hit(q, .type_pick, i, 0);
+    }
+}
+
 pub const accents = [_]u32{ 0x2f95ff, 0xe3a94f, 0xe07a5f, 0xd9738a, 0xb07fd8, 0x7a5cf0, 0x4db6a0, 0x7fb35a, 0x9aa3b2 };
 pub const Toggle = struct { []const u8, []const u8 };
 pub const toggles = [_]Toggle{
@@ -1161,14 +1246,15 @@ pub const toggles = [_]Toggle{
     .{ "sidebar", "Show the sidebar" },
 };
 fn settingsBox() void {
-    const r = box(S(460), S(470), "Settings");
+    const r = box(S(460), S(502), "Settings");
     const x = r.x + S(20);
     var y = r.y + S(52);
     inline for (toggles, 0..) |t, i| {
         check(x, y, t[1], @field(cfg.s, t[0]), .toggle, i);
         y += S(32);
     }
-    y += S(8);
+    check(x, y, "Default file manager and file picker", setup.active, .default_app, 0);
+    y += S(40);
     _ = label(x, y, S(30), "Accent color", th.fg, S(110));
     for (accents, 0..) |a, i| {
         const q: Rect = .{ .x = x + S(120) + @as(i32, @intCast(i)) * S(31), .y = y + S(3), .w = S(24), .h = S(24) };

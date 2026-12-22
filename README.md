@@ -5,8 +5,16 @@ about 1 MB: no toolkit, no background service, no indexer, no telemetry.
 
 ## Install
 
-- Debian and Ubuntu: `sudo apt install ./den-penthouse_0.1.1_amd64.deb`
+- Debian and Ubuntu: `sudo apt install ./den-penthouse_0.2.0_amd64.deb`
 - Anywhere else: unpack the archive and run `./install.sh`, or just run `./penthouse`
+
+Installing makes it the default for the person who installs it: folders open
+in it, "show in folder" in other programs opens it, and programs that use the
+desktop's file picker (Chrome, Claude and most others) show its picker. Nothing
+runs in the background for this; the desktop starts it when it is needed.
+Switch it off or on in Settings, or with `penthouse --unsetup` and
+`penthouse --setup`. Removing the package puts back what was there before.
+Other file managers stay installed.
 
 It talks to X11 directly. On Wayland it runs through XWayland, which GNOME,
 KDE and most other desktops start on their own.

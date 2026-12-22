@@ -4,4 +4,7 @@ test {
     _ = @import("scan.zig");
     _ = @import("thumbs.zig");
     _ = @import("config.zig");
+    _ = @import("dbus.zig");
+    _ = @import("chooser.zig");
+    _ = @import("setup.zig");
 }

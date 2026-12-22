@@ -45,7 +45,8 @@ pub const atom_names = [_][:0]const u8{
     "XdndStatus",         "XdndLeave",                    "XdndDrop",           "XdndFinished",
     "XdndActionCopy",     "XdndActionMove",               "XdndTypeList",       "_NET_WM_ICON",
     "_NET_WM_PID",        "application/x-kde-cutselection", "PENTHOUSE_DND",    "_NET_WM_STATE",
-    "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_WM_STATE_MAXIMIZED_HORZ",
+    "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_WM_STATE_MAXIMIZED_HORZ", "_NET_WM_STATE_MODAL", "_NET_WM_STATE_ABOVE",
+    "_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_DIALOG",  "_NET_STARTUP_ID",
 };
 
 pub const Cursor = enum(u8) { arrow, text, hand, hresize, grab };

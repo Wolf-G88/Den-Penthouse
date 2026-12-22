@@ -13,6 +13,9 @@ const thumbs = @import("thumbs.zig");
 const cfg = @import("config.zig");
 const app = @import("app.zig");
 const ui = @import("ui.zig");
+const chooser = @import("chooser.zig");
+const service = @import("service.zig");
+const setup = @import("setup.zig");
 const K = app.K;
 const gpa = app.gpa;
 
@@ -26,6 +29,10 @@ const help =
     \\Den Penthouse, a small and fast file manager
     \\
     \\  penthouse [FOLDER or FILE]...   open in tabs
+    \\  penthouse --select FILE...      open its folder with the file selected
+    \\  penthouse --properties FILE     show its properties
+    \\  penthouse --setup               make this the default file manager and file picker
+    \\  penthouse --unsetup             put back what was there before
     \\  penthouse --bench FOLDER        time reading and sorting a folder
     \\  penthouse --version
     \\
@@ -61,6 +68,8 @@ pub fn main() u8 {
             error.NoDisplay, error.CannotConnect => "no display found. On Wayland, XWayland must be available",
             error.Refused => "the display refused the connection",
             error.NoFont => "no usable font found. Install fonts-dejavu-core or fonts-noto-core",
+            error.NoBus => "no session bus found",
+            error.NameTaken => "another program already does this job",
             else => @errorName(e),
         }});
         return 1;
@@ -75,12 +84,31 @@ fn realMain() !void {
         if (std.mem.eql(u8, args[1], "--version")) return print("Den Penthouse {s}\n", .{@import("options").version});
         if (std.mem.eql(u8, args[1], "--help") or std.mem.eql(u8, args[1], "-h")) return print("{s}", .{help});
         if (std.mem.eql(u8, args[1], "--bench") and args.len > 2) return bench(args[2]);
+        const auto = args.len > 2 and std.mem.eql(u8, args[2], "--auto");
+        if (std.mem.eql(u8, args[1], "--setup")) return setupNow(true, auto);
+        if (std.mem.eql(u8, args[1], "--unsetup")) return setupNow(false, auto);
+        if (std.mem.eql(u8, args[1], "--portal")) return service.run(true);
+        if (std.mem.eql(u8, args[1], "--show-service")) return service.run(false);
+        if (std.mem.eql(u8, args[1], "--pick") and args.len > 2) {
+            const in: std.fs.File = .{ .handle = 0 };
+            try chooser.read(args[2], try in.readToEndAlloc(gpa, 16 << 20));
+        }
     }
     // A closed pipe to a helper must not end the program.
     posix.sigaction(posix.SIG.PIPE, &.{ .handler = .{ .handler = posix.SIG.IGN }, .mask = posix.sigemptyset(), .flags = 0 }, null);
     app.home = fsx.dupe(posix.getenv("HOME") orelse "/");
     app.now = std.time.milliTimestamp();
     cfg.load();
+    setup.check();
+    if (chooser.on) {
+        cfg.frozen = true;
+        cfg.s.dual = false;
+        cfg.s.restore_tabs = false;
+        cfg.s.recent = false;
+        cfg.s.width = @intFromFloat(960 * @max(1, cfg.s.scale));
+        cfg.s.height = @intFromFloat(620 * @max(1, cfg.s.scale));
+    }
+    findDisplay();
     app.x = try X.connect();
     const x = &app.x;
     try text.init(cfg.s.font);
@@ -99,7 +127,7 @@ fn realMain() !void {
     const h = @min(cfg.s.height, x.screen_h);
     try x.createWindow(w, h, "Den Penthouse");
     windowIcon(x);
-    openFirstTabs(args[1..]);
+    if (chooser.on) startPicking(x) else openFirstTabs(args[1..]);
     try x.resize(w, h);
     x.map();
     // Draw before the window shows, so it never flashes empty.
@@ -114,6 +142,16 @@ fn realMain() !void {
     try loop(x);
     cfg.save();
 }
+
+/// Some desktops start services before they say which display is in use.
+fn findDisplay() void {
+    if ((posix.getenv("DISPLAY") orelse "").len > 0) return;
+    for ([_][:0]const u8{ "DISPLAY", "XAUTHORITY" }) |n| {
+        const v = setup.fromSession(n) orelse continue;
+        _ = setenv(n, gpa.dupeZ(u8, v) catch return, 1);
+    }
+}
+extern fn setenv(name: [*:0]const u8, value: [*:0]const u8, replace: c_int) c_int;
 
 fn autoScale(x: *X) f32 {
     const p = (x.getProp(x.root, 23, false) catch null) orelse return 1; // RESOURCE_MANAGER
@@ -140,16 +178,47 @@ fn windowIcon(x: *X) void {
 
 fn openFirstTabs(args: []const [:0]u8) void {
     var opened = false;
+    var select = false;
+    var props = false;
     for (args) |arg| {
         var p: []const u8 = arg;
         var ar = std.heap.ArenaAllocator.init(gpa);
-        if (std.mem.startsWith(u8, p, "file://")) p = fsx.uriDecode(ar.allocator(), p[7..]);
+        if (std.mem.eql(u8, p, "--properties")) props = true;
+        if (std.mem.eql(u8, p, "--select") or props) select = true;
+        if (std.mem.startsWith(u8, p, "--startup-id=")) startupId(&app.x, p[13..]);
+        if (std.mem.startsWith(u8, p, "file://")) {
+            const l = fsx.parseUris(ar.allocator(), p);
+            if (l.len == 0) continue;
+            p = l[0];
+        }
         if (p.len == 0 or p[0] == '-') continue;
+        if (std.mem.startsWith(u8, p, "trash:")) {
+            app.newTab(0, .{ .kind = .trash, .path = "/" }, true);
+            opened = true;
+            continue;
+        }
+        if (std.mem.indexOf(u8, p, "://")) |i| if (i > 0 and std.mem.indexOfScalar(u8, p[0..i], '/') == null) {
+            if (!opened) app.newTab(0, .{ .kind = .dir, .path = app.home }, true);
+            opened = true;
+            app.connect(p, "", "");
+            continue;
+        };
         const cwd = std.process.getCwdAlloc(ar.allocator()) catch "/";
         p = std.fs.path.resolvePosix(ar.allocator(), &.{ cwd, p }) catch continue;
-        if (app.isRemote(p) or fsx.isDir(p)) app.newTab(0, .{ .kind = .dir, .path = p }, true) else {
-            app.newTab(0, .{ .kind = .dir, .path = fsx.parent(p) }, true);
-            app.want(app.cur(), fsx.base(p));
+        if (p.len == 1 or (!select and (app.isRemote(p) or fsx.isDir(p)))) app.newTab(0, .{ .kind = .dir, .path = p }, true) else {
+            const dir = fsx.parent(p);
+            // Several files from one folder share a tab.
+            if (opened and app.cur().kind == .dir and std.mem.eql(u8, app.cur().path, dir)) {
+                const t = app.cur();
+                for (t.all.items) |*e| if (std.mem.eql(u8, e.name, fsx.base(p))) {
+                    e.selected = true;
+                };
+                if (t.want.len > 0) t.also.append(gpa, fsx.dupe(fsx.base(p))) catch {};
+                app.count(t);
+            } else {
+                app.newTab(0, .{ .kind = .dir, .path = dir }, true);
+                app.want(app.cur(), fsx.base(p));
+            }
         }
         opened = true;
     }
@@ -170,6 +239,46 @@ fn openFirstTabs(args: []const [:0]u8) void {
     if (!opened) app.newTab(0, .{ .kind = .dir, .path = app.home }, true);
     if (cfg.s.dual and app.panes[1].tabs.items.len == 0) app.newTab(1, .{ .kind = .dir, .path = app.home }, true);
     app.tabsChanged();
+    if (props and app.cur().nsel > 0) app.run(.properties);
+}
+
+/// Tells the desktop which click opened this window, so it comes to the front.
+fn startupId(x: *X, id: []const u8) void {
+    x.setProp(x.win, x.atom("_NET_STARTUP_ID"), x.atom("UTF8_STRING"), 8, id);
+}
+
+/// Turns the window into a dialog that belongs to the program that asked.
+fn startPicking(x: *X) void {
+    app.newTab(0, .{ .kind = .dir, .path = chooser.start() }, true);
+    x.setTitle(chooser.title);
+    x.setProp(x.win, x.atom("_NET_WM_WINDOW_TYPE"), 4, 32, std.mem.asBytes(&x.atom("_NET_WM_WINDOW_TYPE_DIALOG")));
+    var state = x.atom("_NET_WM_STATE_ABOVE");
+    if (std.mem.startsWith(u8, chooser.parent_window, "x11:")) {
+        const id = std.fmt.parseInt(u32, std.mem.trimLeft(u8, chooser.parent_window[4..], "0x"), 16) catch 0;
+        if (id != 0) {
+            x.setProp(x.win, 68, 33, 32, std.mem.asBytes(&id)); // WM_TRANSIENT_FOR
+            state = x.atom("_NET_WM_STATE_MODAL");
+        }
+    }
+    // A native Wayland window can't be our parent, so stay above it instead.
+    x.setProp(x.win, x.atom("_NET_WM_STATE"), 4, 32, std.mem.asBytes(&state));
+    if (chooser.mode == .save) {
+        const n = chooser.name.text();
+        app.focus = .name;
+        if (n.len > 0) {
+            if (fsx.lstat(fsx.join(app.frame.allocator(), app.cur().path, n)) != null) app.want(app.cur(), n);
+            // Typing replaces the name and keeps the ending.
+            chooser.name.sel = 0;
+            chooser.name.cur = n.len - std.fs.path.extension(n).len;
+        }
+    }
+}
+
+fn setupNow(yes: bool, auto: bool) !void {
+    app.home = fsx.dupe(posix.getenv("HOME") orelse return error.NoHome);
+    cfg.load();
+    const r = if (yes) try setup.apply(auto) else try setup.undo(auto);
+    if (r.len > 0) print("{s}\n", .{r});
 }
 
 fn render(x: *X) void {
@@ -383,6 +492,7 @@ fn focused() ?*app.Edit {
         .rename => &app.rename,
         .pick => &app.pick_edit,
         .field => &app.fields[app.field],
+        .name => &chooser.name,
     };
 }
 fn edited() void {
@@ -464,6 +574,10 @@ fn key(x: *X, code: u8, state: u16) void {
     if (focused()) |e| {
         switch (k) {
             K.esc => {
+                if (app.focus == .name) {
+                    app.quitting = true;
+                    return;
+                }
                 if (app.focus == .search) {
                     app.cur().filter.set("");
                     app.arrange(app.cur());
@@ -478,6 +592,7 @@ fn key(x: *X, code: u8, state: u16) void {
                 .rename => app.finishRename(),
                 .pick => app.pickNow(app.sel_row),
                 .field => fieldEnter(),
+                .name => chooser.accept(),
                 .list => {},
             },
             K.down => if (app.focus == .search) {
@@ -487,6 +602,9 @@ fn key(x: *X, code: u8, state: u16) void {
             },
             K.tab => if (app.focus == .rename) {
                 app.finishRename();
+                return;
+            } else if (app.focus == .name) {
+                app.focus = .list;
                 return;
             },
             else => {},
@@ -528,7 +646,7 @@ fn key(x: *X, code: u8, state: u16) void {
         const plus = b.k == '+' and m == (C | SH);
         if (b.k == low and (b.m == m or plus)) {
             if (app.focus != .list and b.m == 0 and b.k < 0xff00) continue;
-            if (app.focus != .rename) app.focus = .list;
+            if (app.focus != .rename and app.focus != .name) app.focus = .list;
             return app.run(b.c);
         }
     }
@@ -577,6 +695,12 @@ fn overlayKey(k: u32, shift: bool) bool {
             }
             return true;
         },
+        .types => switch (k) {
+            K.down => app.sel_row = @min(app.sel_row + 1, chooser.filters.items.len - 1),
+            K.up => app.sel_row -|= 1,
+            K.enter, ' ' => pickType(app.sel_row),
+            else => {},
+        },
         .picker => switch (k) {
             K.down => app.sel_row = @min(app.sel_row + 1, app.picks.items.len -| 1),
             K.up => app.sel_row -|= 1,
@@ -622,8 +746,12 @@ fn listKey(k: u32, low: u32, shift: bool, ctrl: bool, alt: bool) void {
         K.page_up => to = cur -| page,
         K.enter => return app.run(.open),
         K.backspace => return app.run(.back),
-        K.tab => return app.run(.switch_pane),
+        K.tab => {
+            if (chooser.saving()) app.focus = .name;
+            return app.run(.switch_pane);
+        },
         K.esc => {
+            if (chooser.on) app.quitting = true;
             app.clearSel(t);
             app.count(t);
             if (t.filter.buf.items.len > 0) {
@@ -652,7 +780,11 @@ fn listKey(k: u32, low: u32, shift: bool, ctrl: bool, alt: bool) void {
     const u = X.unicodeOf(k);
     if (app.now - ahead_at > 900) ahead.clearRetainingCapacity();
     if (u == ' ' and ahead.items.len == 0) return app.run(.preview);
-    if (u == '/' and ahead.items.len == 0) return app.run(.address);
+    if ((u == '/' or (chooser.on and u == '~')) and ahead.items.len == 0) {
+        app.run(.address);
+        if (u == '~') app.address.set("~");
+        return;
+    }
     if (u < 33 and u != ' ' or u == 127) return;
     var b: [4]u8 = undefined;
     const l = std.unicode.utf8Encode(@intCast(u), &b) catch return;
@@ -720,7 +852,7 @@ fn press(x: *X, ev: *const X.Raw) void {
             app.setSide(h.pane);
             app.focus = .list;
         },
-        .address, .search, .search_clear, .rename, .cmd => {},
+        .address, .search, .search_clear, .rename, .cmd, .name, .types, .choice => {},
         else => app.focus = .list,
     };
     const twice = b == 1 and app.now - last_click < 400 and last_act == h.act and last_i == h.i and @abs(px - down_x) < 6 and @abs(py - down_y) < 6;
@@ -819,7 +951,7 @@ fn press(x: *X, ev: *const X.Raw) void {
         },
         .place => app.goDir(app.places.items[h.i].path),
         .pin => app.goDir(cfg.pins.items[h.i]),
-        .trash => app.go(t, .{ .kind = .trash, .path = "/" }),
+        .trash => if (!chooser.on) app.go(t, .{ .kind = .trash, .path = "/" }),
         .recent => app.go(t, .{ .kind = .recent, .path = "/" }),
         .drive => app.openDrive(app.drives.?.list[h.i]),
         .eject => app.eject(app.drives.?.list[h.i]),
@@ -880,10 +1012,36 @@ fn press(x: *X, ev: *const X.Raw) void {
         .cancel_job => ops.cancelCurrent(),
         .batch => app.runBatch(),
         .connect => doConnect(),
+        .name => {
+            const was = app.focus == .name;
+            app.focus = .name;
+            if (was) {
+                textClick(&chooser.name, px);
+                chooser.name.sel = chooser.name.cur;
+                gesture = .text;
+            } else chooser.name.all();
+        },
+        .accept => chooser.accept(),
+        .refuse => app.quitting = true,
+        .types => {
+            app.sel_row = chooser.filter;
+            app.overlay = .types;
+        },
+        .type_pick => pickType(h.i),
+        .choice => chooser.nextChoice(h.i),
+        .default_app => {
+            const r = (if (setup.active) setup.undo(false) else setup.apply(false)) catch |e| ops.describe(e);
+            if (r.len > 0) app.say("{s}", .{r});
+        },
     }
     _ = x;
 }
 
+fn pickType(i: usize) void {
+    app.close();
+    chooser.filter = i;
+    app.arrange(app.cur());
+}
 fn toggle(i: usize) void {
     inline for (ui.toggles, 0..) |t, k| if (k == i) {
         const p = &@field(cfg.s, t[0]);
@@ -1046,11 +1204,11 @@ fn motion(x: *X, px: i32, py: i32, rx: i32, ry: i32, state: u16, time: u32) void
     switch (gesture) {
         .none => if (hv) |h| x.setCursor(switch (h.act) {
             .split_side, .split_preview => .hresize,
-            .search, .field, .rename => .text,
+            .search, .field, .rename, .name => .text,
             .address => if (app.focus == .address) .text else .arrow,
             else => .arrow,
         }),
-        .maybe_drag => if (@abs(px - down_x) + @abs(py - down_y) > ui.S(6)) startDrag(x, t),
+        .maybe_drag => if (!chooser.on and @abs(px - down_x) + @abs(py - down_y) > ui.S(6)) startDrag(x, t),
         .drag => dragMove(x, px, py, rx, ry, state, time),
         .band => updateBand(t),
         .scroll => dragScroll(t, py),
