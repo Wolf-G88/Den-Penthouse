@@ -1,35 +1,51 @@
 #!/bin/bash
-# Adds the .deb in dist/ to the APT repository, then rebuilds its lists and
+# Adds the .debs in dist/ to the APT repository, then rebuilds its lists and
 # signs them. The signing key comes from GNUPGHOME and is never written here.
 #   pkg/make.sh && GNUPGHOME=/path/to/key pkg/repo.sh CHECKOUT_OF_gh-pages
+#   pkg/editor/make.sh does the same for Den Text Editor.
 # Needs apt-utils, appstream and gnupg.
 set -euo pipefail
-[ $# = 1 ] && [ -n "${GNUPGHOME:-}" ] || { sed -n '2,5s/^# \{0,1\}//p' "$0"; exit 1; }
+[ $# = 1 ] && [ -n "${GNUPGHOME:-}" ] || { sed -n '2,6s/^# \{0,1\}//p' "$0"; exit 1; }
 out=$(cd "$1" && pwd)
 cd "$(dirname "$0")/.."
 site=https://wolf-g88.github.io/Den-Penthouse
-v=$(sed -n 's/^pub const version = "\(.*\)";/\1/p' build.zig)
-deb=dist/den-penthouse_${v}_amd64.deb
 d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
 
 mkdir -p "$out/pool"
-# People may already have this version, so it must never change.
-if [ -e "$out/pool/${deb##*/}" ] && ! cmp -s "$deb" "$out/pool/${deb##*/}"; then
-    echo "$v is already published with other contents; raise the version"; exit 1
-fi
-cp "$deb" "$out/pool/"
+added=
+for deb in dist/*_amd64.deb; do
+    n=${deb##*/}
+    # People may already have this version, so it must never change.
+    if [ -e "$out/pool/$n" ] && ! cmp -s "$deb" "$out/pool/$n"; then
+        echo "$n is already published with other contents; raise the version"; exit 1
+    fi
+    cp "$deb" "$out/pool/"; added="$added $n"
+done
 [ ! -d "$out/dists" ] || find "$out/dists" -type f -not -path "*/by-hash/*" -delete
 main=$out/dists/stable/main; mkdir -p "$main/binary-amd64" "$main/dep11"
 (cd "$out" && apt-ftparchive packages pool) > "$main/binary-amd64/Packages"
 
-# What software centers show before installing: texts, license and logo.
-dpkg-deb --fsys-tarfile "$deb" | tar x -C "$d" ./usr/share/swcatalog
-sed -e 's/origin="den-penthouse"/origin="den-penthouse-stable-main"/' -e '/<icon type="stock">/d' \
-    -e 's#>penthouse.png<#>den-penthouse_penthouse.png<#' "$d/usr/share/swcatalog/xml/den-penthouse.xml" > "$d/c.xml"
+# What software centers show before installing: texts, license and logo, from
+# the newest version of each program.
+mkdir "$d/64x64" "$d/128x128"
+{
+    echo '<?xml version="1.0" encoding="UTF-8"?>'
+    echo '<components version="0.16" origin="den-penthouse-stable-main">'
+    for p in $(cd "$out/pool" && ls ./*_amd64.deb | sed 's#^\./##; s/_.*//' | sort -u); do
+        deb=$(ls "$out/pool/${p}"_*_amd64.deb | sort -V | tail -1)
+        mkdir "$d/$p"; dpkg-deb --fsys-tarfile "$deb" | tar x -C "$d/$p" ./usr/share/swcatalog
+        c=$d/$p/usr/share/swcatalog
+        sed -e '/^<?xml/d' -e '/^<\/\{0,1\}components/d' -e '/<icon type="stock">/d' \
+            -e "s#\(<icon type=\"cached\"[^>]*>\)#\1${p}_#" "$c/xml/$p.xml"
+        for s in 64x64 128x128; do
+            for i in "$c/icons/$p/$s"/*.png; do cp "$i" "$d/$s/${p}_${i##*/}"; done
+        done
+    done
+    echo '</components>'
+} > "$d/c.xml"
 appstreamcli convert "$d/c.xml" "$main/dep11/Components-amd64.yml"
 for s in 64x64 128x128; do
-    mkdir "$d/$s"; cp "$d/usr/share/swcatalog/icons/den-penthouse/$s/penthouse.png" "$d/$s/den-penthouse_penthouse.png"
-    tar -C "$d/$s" --owner=0 --group=0 --mtime=@0 -cf "$main/dep11/icons-$s.tar" .
+    tar -C "$d/$s" --sort=name --owner=0 --group=0 --mtime=@0 -cf "$main/dep11/icons-$s.tar" .
 done
 for f in "$main"/*/*; do [ -d "$f" ] || gzip -9nk "$f"; done
 
@@ -59,4 +75,4 @@ Architectures: amd64
 Signed-By: /etc/apt/keyrings/den-penthouse.gpg
 S
 touch "$out/.nojekyll"
-echo "$v is in $out. Commit and push it to publish."
+echo "Added$added to $out. Commit and push it to publish."
