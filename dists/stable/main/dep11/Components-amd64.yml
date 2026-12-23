@@ -122,3 +122,70 @@ Releases:
       <p>First version.</p>
 ContentRating:
   oars-1.1: {}
+---
+Type: desktop-application
+ID: io.github.wolf_g88.den_text_editor
+Package: den-text-editor
+ProjectLicense: MIT
+Name:
+  C: Den Text Editor
+Summary:
+  C: Read and edit text, code and Markdown
+Description:
+  C: >-
+    <p>Den Text Editor opens text files at once and stays light on memory. Markdown files show as a formatted page, and one
+    click switches to editing.</p>
+
+    <p>What it does:</p>
+
+    <ul><li>Tabs, with every file you open in one window</li><li>Formatted view for Markdown, with links, tables, lists and
+    code</li><li>Find and replace, go to line, undo and redo without limit</li><li>Colors for more than 25 kinds of code and
+    settings files</li><li>Keeps Windows line endings and older text formats as they were</li><li>Brings back unsaved text
+    after a crash</li></ul>
+Developer:
+  id: io.github.wolf_g88
+  name:
+    C: Wolf Tech
+Categories:
+- Utility
+- TextEditor
+Url:
+  homepage: https://github.com/Wolf-G88/Den-Penthouse
+  bugtracker: https://github.com/Wolf-G88/Den-Penthouse/issues
+Icon:
+  cached:
+  - name: den-text-editor_den-text-editor.png
+    width: 64
+    height: 64
+  - name: den-text-editor_den-text-editor.png
+    width: 128
+    height: 128
+Launchable:
+  desktop-id:
+  - den-text-editor.desktop
+Supports:
+- control: pointing
+- control: keyboard
+Provides:
+  binaries:
+  - den-text-editor
+  mediatypes:
+  - text/plain
+  - text/markdown
+Branding:
+  colors:
+  - type: primary
+    scheme-preference: light
+    value: '#2f95ff'
+  - type: primary
+    scheme-preference: dark
+    value: '#0f131b'
+Releases:
+- version: 0.1.0
+  type: stable
+  unix-timestamp: 1797984000
+  description:
+    C: >-
+      <p>First version.</p>
+ContentRating:
+  oars-1.1: {}
