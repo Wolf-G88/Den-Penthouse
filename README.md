@@ -5,6 +5,9 @@
 A small, fast file manager for Linux, written in Zig. One static program of
 about 1 MB: no toolkit, no background service, no indexer, no telemetry.
 
+The [overview](docs/overview.md) lists what it can do, how it is built and what
+has been tested.
+
 ## Install
 
 Debian, Ubuntu and Kubuntu: add the repository once, then install and update
