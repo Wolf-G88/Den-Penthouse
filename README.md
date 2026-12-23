@@ -77,3 +77,19 @@ for the packages. `pkg/repo.sh` updates the APT repository, which lives in the
 ## License
 
 MIT, see `LICENSE`. Made by Wolf Tech.
+
+## Den Text Editor
+
+A second, separate program built from this source: a small text editor that
+opens text, code and Markdown files. Markdown shows as a formatted page, with
+a switch to edit it. It has tabs, find and replace, code colors and undo, and
+brings back unsaved work after a crash.
+
+- Build and package it: `ZIG=/path/to/zig pkg/editor/make.sh`
+- Install the package: `sudo apt install ./den-text-editor_0.1.0_amd64.deb`
+- Anywhere else: unpack the archive and run `./install.sh`
+
+Installing makes it the default for plain text and Markdown, and for other
+text types that have no default yet. `den-text-editor --unsetup` puts back
+what was there before. Settings are in
+`~/.config/den-text-editor/den-text-editor.conf`, plain text.

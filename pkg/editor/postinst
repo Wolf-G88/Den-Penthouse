@@ -1,0 +1,24 @@
+#!/bin/sh
+# Makes Den Text Editor open text files for the person installing it. Someone who
+# switched that off in its menu keeps it off.
+set -e
+[ "$1" = configure ] || exit 0
+user=${SUDO_USER:-}
+[ -n "$user" ] || [ -z "$PKEXEC_UID" ] || user=$(id -nu "$PKEXEC_UID" 2>/dev/null || true)
+if [ -z "$user" ] || [ "$user" = root ]; then
+    # Installed from a software center: take the one person who is logged in.
+    user=
+    for d in /run/user/*; do
+        id=${d##*/}
+        [ "$id" -ge 1000 ] 2>/dev/null || continue
+        [ -z "$user" ] || { user=; break; }
+        user=$(id -nu "$id" 2>/dev/null || true)
+    done
+fi
+[ -n "$user" ] || exit 0
+id=$(id -u "$user")
+home=$(getent passwd "$user" | cut -d: -f6)
+[ -d "$home" ] || exit 0
+cd /
+runuser -u "$user" -- env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$home" \
+    XDG_RUNTIME_DIR="/run/user/$id" /usr/bin/den-text-editor --setup --auto || true

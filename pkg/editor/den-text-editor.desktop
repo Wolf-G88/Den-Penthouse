@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Name=Den Text Editor
+GenericName=Text Editor
+Comment=Read and edit text, code and Markdown
+Exec=den-text-editor %F
+Icon=den-text-editor
+Terminal=false
+Categories=Utility;TextEditor;
+MimeType=text/plain;text/markdown;text/x-markdown;text/x-log;text/x-readme;text/x-ini;text/css;text/xml;text/yaml;text/x-yaml;text/x-json;text/x-diff;text/x-patch;text/x-sh;text/x-shellscript;text/x-python;text/x-python3;text/x-script.python;text/javascript;text/x-csrc;text/x-chdr;text/x-c;text/x-c++;text/x-c++src;text/x-c++hdr;text/x-csharp;text/x-java;text/x-java-source;text/rust;text/x-rust;text/x-go;text/x-zig;text/x-lua;text/x-ruby;text/x-perl;text/x-php;text/x-sql;text/x-makefile;text/x-cmake;text/x-tex;text/x-nfo;text/x-systemd-unit;text/html;text/csv;application/json;application/x-ndjson;application/xml;application/yaml;application/x-yaml;application/toml;application/sql;application/javascript;application/x-javascript;application/x-shellscript;application/x-perl;application/x-ruby;application/x-php;application/x-desktop;application/x-empty;application/x-zerosize;inode/x-empty;
+StartupNotify=true
+StartupWMClass=Den-text-editor
+Keywords=text;notes;markdown;md;code;write;edit;
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=New window
+Exec=den-text-editor --new-window

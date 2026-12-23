@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.wolf_g88.den_text_editor</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Den Text Editor</name>
+  <summary>Read and edit text, code and Markdown</summary>
+  <developer id="io.github.wolf_g88">
+    <name>Wolf Tech</name>
+  </developer>
+  <description>
+    <p>Den Text Editor opens text files at once and stays light on memory. Markdown files show as a formatted page, and one click switches to editing.</p>
+    <p>What it does:</p>
+    <ul>
+      <li>Tabs, with every file you open in one window</li>
+      <li>Formatted view for Markdown, with links, tables, lists and code</li>
+      <li>Find and replace, go to line, undo and redo without limit</li>
+      <li>Colors for more than 25 kinds of code and settings files</li>
+      <li>Keeps Windows line endings and older text formats as they were</li>
+      <li>Brings back unsaved text after a crash</li>
+    </ul>
+  </description>
+  <url type="homepage">https://github.com/Wolf-G88/Den-Penthouse</url>
+  <url type="bugtracker">https://github.com/Wolf-G88/Den-Penthouse/issues</url>
+  <launchable type="desktop-id">den-text-editor.desktop</launchable>
+  <icon type="stock">den-text-editor</icon>
+  <categories>
+    <category>Utility</category>
+    <category>TextEditor</category>
+  </categories>
+  <provides>
+    <binary>den-text-editor</binary>
+    <mediatype>text/plain</mediatype>
+    <mediatype>text/markdown</mediatype>
+  </provides>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <branding>
+    <color type="primary" scheme_preference="light">#2f95ff</color>
+    <color type="primary" scheme_preference="dark">#0f131b</color>
+  </branding>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-23">
+      <description>
+        <p>First version.</p>
+      </description>
+    </release>
+  </releases>
+</component>

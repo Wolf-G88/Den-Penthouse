@@ -47,7 +47,11 @@ pub const atom_names = [_][:0]const u8{
     "_NET_WM_PID",        "application/x-kde-cutselection", "PENTHOUSE_DND",    "_NET_WM_STATE",
     "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_WM_STATE_MAXIMIZED_HORZ", "_NET_WM_STATE_MODAL", "_NET_WM_STATE_ABOVE",
     "_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_DIALOG",  "_NET_STARTUP_ID",
+    "_NET_ACTIVE_WINDOW",
 };
+
+/// The name desktops match with the program's launcher.
+pub var class: []const u8 = "penthouse\x00Penthouse\x00";
 
 pub const Cursor = enum(u8) { arrow, text, hand, hresize, grab };
 
@@ -355,7 +359,7 @@ pub fn createWindow(x: *X, w: i32, h: i32, title: []const u8) !void {
     x.req(1, x.depth, &.{ x.win, x.root, 0, pk(w, h), pk(0, 1), x.visual, 0x800, mask }, "");
     x.gc = x.newId();
     x.req(55, 0, &.{ x.gc, x.win, 0 }, "");
-    x.setProp(x.win, 67, 31, 8, "penthouse\x00Penthouse\x00"); // WM_CLASS
+    x.setProp(x.win, 67, 31, 8, class); // WM_CLASS
     x.setTitle(title);
     x.setProp(x.win, x.atom("WM_PROTOCOLS"), 4, 32, std.mem.asBytes(&x.atom("WM_DELETE_WINDOW")));
     const ver: u32 = 5;
