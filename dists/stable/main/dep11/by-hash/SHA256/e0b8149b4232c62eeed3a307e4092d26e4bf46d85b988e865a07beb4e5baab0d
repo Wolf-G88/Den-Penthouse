@@ -1,0 +1,117 @@
+---
+File: DEP-11
+Version: '1.0'
+Origin: den-penthouse-stable-main
+---
+Type: desktop-application
+ID: io.github.wolf_g88.penthouse
+Package: den-penthouse
+ProjectLicense: MIT
+Name:
+  C: Den Penthouse
+Summary:
+  C: The ultimate file manager, small and fast
+Description:
+  C: >-
+    <p>Den Penthouse is a file manager in one small program. It opens at once, stays light on memory and runs nothing in the
+    background: no indexer, no telemetry.</p>
+
+    <p>What it does:</p>
+
+    <ul><li>Tabs, two panes side by side, and details, list and icon views</li><li>Copy, move, rename and trash with undo,
+    plus renaming many files at once</li><li>Fast filter and search through subfolders, by name, size, type or text</li><li>Picture
+    and video thumbnails with a preview pane</li><li>Duplicate finder, folder sizes and SHA-256 checksums</li><li>Drives,
+    network folders and phones in the sidebar, mounted only when you ask</li><li>File picker and "show in folder" for other
+    programs</li></ul>
+Developer:
+  id: io.github.wolf_g88
+  name:
+    C: Wolf Tech
+Categories:
+- System
+- FileTools
+- FileManager
+Keywords:
+  C:
+  - files
+  - folders
+  - browse
+Url:
+  homepage: https://github.com/Wolf-G88/Den-Penthouse
+  bugtracker: https://github.com/Wolf-G88/Den-Penthouse/issues
+  vcs-browser: https://github.com/Wolf-G88/Den-Penthouse
+Icon:
+  cached:
+  - name: den-penthouse_penthouse.png
+    width: 64
+    height: 64
+  - name: den-penthouse_penthouse.png
+    width: 128
+    height: 128
+Launchable:
+  desktop-id:
+  - penthouse.desktop
+Supports:
+- control: pointing
+- control: keyboard
+Provides:
+  binaries:
+  - penthouse
+  mediatypes:
+  - inode/directory
+Branding:
+  colors:
+  - type: primary
+    scheme-preference: light
+    value: '#2f95ff'
+  - type: primary
+    scheme-preference: dark
+    value: '#0f131b'
+Releases:
+- version: 0.2.4
+  type: stable
+  unix-timestamp: 1797984000
+  description:
+    C: >-
+      <p>Every button says what it does, with its shortcut, when you point at it. File names that don't fit are shown in full
+      the same way. The drive card names the NTFS driver in use, drive errors are in plain words, and there is more time to
+      type a password when mounting.</p>
+- version: 0.2.3
+  type: stable
+  unix-timestamp: 1797897600
+  description:
+    C: >-
+      <p>Available from its own software repository, so it installs and updates through Discover and apt.</p>
+- version: 0.2.2
+  type: stable
+  unix-timestamp: 1797897600
+  description:
+    C: >-
+      <p>Open source under the MIT license. Software centers show the name, publisher, license and logo. An open window says
+      when a newer version has been installed.</p>
+- version: 0.2.1
+  type: stable
+  unix-timestamp: 1797897600
+  description:
+    C: >-
+      <p>Files can be dragged onto web pages and other programs on Wayland desktops. App information for software centers.</p>
+- version: 0.2.0
+  type: stable
+  unix-timestamp: 1797897600
+  description:
+    C: >-
+      <p>Default file manager on install, file picker for other programs, and "show in folder".</p>
+- version: 0.1.1
+  type: stable
+  unix-timestamp: 1797897600
+  description:
+    C: >-
+      <p>Drive details when pointing at a drive.</p>
+- version: 0.1.0
+  type: stable
+  unix-timestamp: 1797897600
+  description:
+    C: >-
+      <p>First version.</p>
+ContentRating:
+  oars-1.1: {}

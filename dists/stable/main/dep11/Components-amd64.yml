@@ -68,6 +68,14 @@ Branding:
     scheme-preference: dark
     value: '#0f131b'
 Releases:
+- version: 0.2.4
+  type: stable
+  unix-timestamp: 1797984000
+  description:
+    C: >-
+      <p>Every button says what it does, with its shortcut, when you point at it. File names that don't fit are shown in full
+      the same way. The drive card names the NTFS driver in use, drive errors are in plain words, and there is more time to
+      type a password when mounting.</p>
 - version: 0.2.3
   type: stable
   unix-timestamp: 1797897600
