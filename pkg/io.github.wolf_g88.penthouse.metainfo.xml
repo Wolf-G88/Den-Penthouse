@@ -50,6 +50,11 @@
   </branding>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.2.4" date="2026-12-23">
+      <description>
+        <p>Every button says what it does, with its shortcut, when you point at it. File names that don't fit are shown in full the same way. The drive card names the NTFS driver in use, drive errors are in plain words, and there is more time to type a password when mounting.</p>
+      </description>
+    </release>
     <release version="0.2.3" date="2026-12-22">
       <description>
         <p>Available from its own software repository, so it installs and updates through Discover and apt.</p>

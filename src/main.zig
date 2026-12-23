@@ -346,7 +346,7 @@ fn loop(x: *X) !void {
     var drives_at: i64 = 0;
     var saved = cfg.s;
     var save_at: i64 = 0;
-    var tip_was: ?usize = null;
+    var tip_was: ?u64 = null;
     var tip_due = false;
     var tip_read: i64 = 0;
     var want_w = x.bw;
@@ -385,12 +385,12 @@ fn loop(x: *X) !void {
             tip_due = ui.tip != null;
         }
         if (tip_due) {
-            const at = ui.tip_since + ui.tip_delay;
+            const at = ui.tip_since + ui.tipDelay();
             if (app.now >= at) {
                 tip_due = false;
                 app.dirty = true;
                 // Free space may have changed since the drives were last read.
-                if (app.now - tip_read > 5000) {
+                if (ui.tipIsDrive() and app.now - tip_read > 5000) {
                     tip_read = app.now;
                     scan.refreshDrives();
                 }
@@ -582,6 +582,7 @@ var ahead_at: i64 = 0;
 
 fn key(x: *X, code: u8, state: u16) void {
     app.dirty = true;
+    ui.tip_off = ui.tip;
     var k = x.keysym(code, state);
     const shift = state & 1 != 0;
     const ctrl = state & 4 != 0;
@@ -883,6 +884,7 @@ fn press(x: *X, ev: *const X.Raw) void {
     ui.mx = px;
     ui.my = py;
     const hit = hitNow(px, py);
+    ui.tip_off = ui.tip;
     app.dirty = true;
     const h = hit orelse return;
     if (b == 4 or b == 5) return wheel(px, py, if (b == 4) -1 else 1, ctrl, shift);

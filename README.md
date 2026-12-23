@@ -20,7 +20,7 @@ sudo apt install den-penthouse
 
 Other ways:
 
-- A downloaded package: `sudo apt install ./den-penthouse_0.2.3_amd64.deb`
+- A downloaded package: `sudo apt install ./den-penthouse_0.2.4_amd64.deb`
 - Anywhere else: unpack the archive and run `./install.sh`, or just run `./penthouse`
 
 Installing makes it the default for the person who installs it: folders open

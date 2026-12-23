@@ -25,7 +25,6 @@ pub var mx: i32 = -1;
 pub var my: i32 = -1;
 pub var c: gfx.Canvas = undefined;
 pub var scale: f32 = 1;
-pub var hint: []const u8 = "";
 /// Rubber band in content coordinates of the active pane, or null.
 pub var band: ?Rect = null;
 /// Folder a drag would drop into, highlighted while dragging.
@@ -93,10 +92,7 @@ fn iconButton(r: Rect, ic: Icon, cmd: Cmd, on: bool) void {
     if (on) c.round(r, S(5), gfx.mix(th.panel, accent, 60)) else if (hot(r) and ok) c.round(r, S(5), th.hover);
     const z = S(17);
     gfx.icon(&c, ic, r.x + @divTrunc(r.w - z, 2), r.y + @divTrunc(r.h - z, 2), z, if (!ok) gfx.mix(th.panel, th.dim, 90) else if (on) accent else th.fg);
-    if (hot(r)) {
-        const n = app.info(cmd);
-        hint = if (n.keys.len > 0) app.tmp("{s}  ({s})", .{ n.label, n.keys }) else n.label;
-    }
+    explainCmd(r, cmd);
     hit(r, .cmd, @intFromEnum(cmd), 0);
 }
 
@@ -138,7 +134,6 @@ fn edit(r: Rect, e: *app.Edit, focused: bool, placeholder: []const u8, secret: b
 pub fn draw(px: []u32, w: i32, h: i32) void {
     c = .init(px, w, h);
     hits.clearRetainingCapacity();
-    hint = "";
     tip_now = null;
     thumbs.begin();
     const s = &cfg.s;
@@ -179,13 +174,9 @@ pub fn draw(px: []u32, w: i32, h: i32) void {
         c.fill(.{ .x = left + half, .y = body.y, .w = 1, .h = body.h }, th.line);
         pane(1, .{ .x = left + half + 1, .y = body.y, .w = right - left - half - 1, .h = body.h });
     } else pane(0, .{ .x = left, .y = body.y, .w = right - left, .h = body.h });
-    if (tip_now != tip) {
-        tip = tip_now;
-        tip_since = app.now;
-    }
-    driveTip(h - foot);
     status(.{ .y = h - foot, .w = w, .h = S(28) });
     if (chooser.on) chooserBar(.{ .y = h - bar, .w = w, .h = bar });
+    if (tip_now) |i| if (i & bubble_bit == 0) driveTip(h - foot);
     drawToast(w, h - foot);
 
     if (question) |q| {
@@ -212,6 +203,13 @@ pub fn draw(px: []u32, w: i32, h: i32) void {
         c.round(r, S(5), accent);
         centered(r, drag_label, onAccent(), false);
     }
+    if (tip_now != tip) {
+        tip = tip_now;
+        tip_since = app.now;
+        tip_off = null;
+        tip_x = mx;
+    }
+    bubble();
     thumbs.end();
 }
 
@@ -231,6 +229,7 @@ fn toolbar(r: Rect) void {
     if (app.focus == .address) field(a, &app.address, true, "", false, .address, 0) else {
         c.frame(a, S(5), th.line, th.field);
         hit(a, .address, 0, 0);
+        explainCmd(a, .address);
         const old = c.push(a.inset(1));
         breadcrumbs(a, t);
         c.clip = old;
@@ -239,12 +238,14 @@ fn toolbar(r: Rect) void {
     c.frame(q, S(5), if (app.focus == .search) accent else th.line, th.field);
     gfx.icon(&c, .search, q.x + S(8), q.y + S(8), S(16), th.dim);
     hit(q, .search, 0, 0);
+    if (app.focus != .search) explain(q, "Filter this folder as you type. Press Enter to search subfolders too. Also understands *.jpg, ext:pdf, >10mb and text:word", "Ctrl+F");
     const has = t.filter.buf.items.len > 0;
     edit(.{ .x = q.x + S(22), .y = q.y + 1, .w = q.w - S(if (has) 50 else 24), .h = q.h - 2 }, &t.filter, app.focus == .search, "Filter, Enter for subfolders", false);
     if (has) {
         const cr: Rect = .{ .x = q.x + q.w - S(28), .y = q.y, .w = S(28), .h = q.h };
         gfx.icon(&c, .close, cr.x + S(7), cr.y + S(9), S(14), if (hot(cr)) th.fg else th.dim);
         hit(cr, .search_clear, 0, 0);
+        explain(cr, "Clear the filter", "Esc");
     }
     if (!chooser.on) iconButton(.{ .x = r.w - S(40), .y = y, .w = S(32), .h = bh }, .menu, .palette, false);
 }
@@ -289,6 +290,7 @@ fn breadcrumbs(a: Rect, t: *app.Tab) void {
     if (hot(hr)) c.round(hr, S(4), th.hover);
     gfx.icon(&c, if (at_home) .home else .drive, hr.x + S(6), a.y + S(8), z, if (first == n and n == 0) accent else th.dim);
     hit(hr, .crumb, root.len, 0);
+    explain(hr, app.tmp("Go to {s}", .{root}), "");
     x += S(28);
     if (n == 0) _ = strong(x + S(4), a.y, a.h, if (at_home) "Home" else "System", th.fg, S(100));
     for (first..n) |k| {
@@ -300,6 +302,7 @@ fn breadcrumbs(a: Rect, t: *app.Tab) void {
         if (hot(br) or dropping(t.path[0..ends[k]])) c.round(br, S(4), th.hover);
         _ = text.draw(&c, x + S(6), a.y, a.h, nm, fs, th.fg, k + 1 == n, nw + 1);
         hit(br, .crumb, ends[k], 0);
+        explain(br, app.tmp("Go to {s}", .{t.path[0..ends[k]]}), "");
         x += br.w;
     }
 }
@@ -341,17 +344,92 @@ fn commandBar(r: Rect) void {
     }
 }
 
-/// Drive under the pointer, and since when. The card appears after a moment.
-pub var tip: ?usize = null;
+/// What the pointer rests on, and since when: the number of a drive, which
+/// gets a card, or a control marked by the top bit, which gets a line of text.
+/// Either appears after a moment.
+pub var tip: ?u64 = null;
 pub var tip_since: i64 = 0;
-pub const tip_delay = 300;
-var tip_now: ?usize = null;
+/// The control just clicked. It has been understood, so its text goes away.
+pub var tip_off: ?u64 = null;
+var tip_now: ?u64 = null;
 var tip_y: i32 = 0;
+var tip_x: i32 = 0;
+const bubble_bit: u64 = 1 << 63;
+var bub: struct { r: Rect = .{}, s: []const u8 = "", keys: []const u8 = "" } = .{};
+
+pub fn tipIsDrive() bool {
+    return tip != null and tip.? & bubble_bit == 0;
+}
+pub fn tipDelay() i64 {
+    return if (tipIsDrive()) 300 else 450;
+}
+
+/// Says what `r` is for while the pointer rests on it. `s` must last until the
+/// frame is done. A later call for something on top of `r` wins.
+fn explain(r: Rect, s: []const u8, keys: []const u8) void {
+    if (s.len == 0 or !hot(r)) return;
+    bub = .{ .r = r.cut(c.clip), .s = s, .keys = keys };
+    var h = std.hash.Wyhash.init(0);
+    h.update(std.mem.asBytes(&[2]i32{ r.x, r.y }));
+    h.update(s);
+    tip_now = h.final() | bubble_bit;
+}
+fn explainCmd(r: Rect, cmd: Cmd) void {
+    const n = app.info(cmd);
+    // A menu has room around it for context; a lone button needs a few words more.
+    explain(r, switch (cmd) {
+        .hidden => "Show or hide hidden files",
+        .preview => "Show or hide the preview pane",
+        .dual => "Two panes side by side",
+        .terminal => "Open a terminal in this folder",
+        .address => "Click to type a path",
+        .palette => "All commands and settings",
+        .up => "Up to the parent folder",
+        else => n.label,
+    }, n.keys);
+}
+
+fn bubble() void {
+    const id = tip orelse return;
+    if (tipIsDrive() or id == tip_off or drag_label.len > 0 or band != null or app.now - tip_since < tipDelay()) return;
+    const z = fs - S(1);
+    const kw = if (bub.keys.len > 0) text.width(bub.keys, z, false) + S(12) else 0;
+    const most = @min(S(440), c.w - S(30)) - kw;
+    // Break into lines, at spaces where there are any.
+    var lines: [6][]const u8 = undefined;
+    var n: usize = 0;
+    var rest = bub.s;
+    var wide: i32 = 0;
+    while (rest.len > 0 and n < lines.len) : (n += 1) {
+        var k = rest.len;
+        if (n + 1 < lines.len and text.width(rest, z, false) > most) {
+            k = @max(1, text.hit(rest, z, most - S(4)));
+            if (std.mem.lastIndexOfScalar(u8, rest[0..k], ' ')) |sp| if (sp > k / 3) {
+                k = sp + 1;
+            };
+        }
+        lines[n] = rest[0..k];
+        wide = @max(wide, @min(most, text.width(rest[0..k], z, false)));
+        rest = rest[k..];
+    }
+    const lh = S(18);
+    const w = wide + kw + S(18);
+    const h = @as(i32, @intCast(n)) * lh + S(9);
+    // Under the control, or above it where there is no room. Near the pointer
+    // when the control is wide.
+    const x = std.math.clamp(if (bub.r.w > S(300)) @max(bub.r.x, tip_x - S(12)) else bub.r.x, S(4), @max(S(4), c.w - w - S(4)));
+    var y = bub.r.y + bub.r.h + S(5);
+    if (y + h > c.h - S(3)) y = @max(S(3), bub.r.y - h - S(5));
+    c.shade(.{ .x = x + S(2), .y = y + S(3), .w = w, .h = h }, 0, 60);
+    c.frame(.{ .x = x, .y = y, .w = w, .h = h }, S(5), gfx.mix(th.line, th.dim, 90), if (cfg.s.dark) th.raised else th.bg);
+    for (lines[0..n], 0..) |l, i| _ = text.draw(&c, x + S(9), y + S(4) + @as(i32, @intCast(i)) * lh, lh, l, z, th.fg, false, most + 1);
+    if (kw > 0) _ = text.draw(&c, x + S(9) + wide + S(12), y + S(4), lh, bub.keys, z, th.dim, false, kw);
+}
 
 fn driveTip(h: i32) void {
     const d = app.drives orelse return;
     const i = tip orelse return;
-    if (i >= d.list.len or drag_label.len > 0 or app.now - tip_since < tip_delay) return;
+    if (i >= d.list.len or drag_label.len > 0 or app.now - tip_since < tipDelay()) return;
     const v = d.list[i];
     const known = v.path.len > 0 and v.total > 0;
     const Row = struct { k: []const u8, v: []const u8 };
@@ -428,12 +506,11 @@ fn sidebar(r: Rect) void {
             c.frame(m, S(4), th.line, if (hot(m)) th.hover else th.panel);
             _ = small(m.x + S(6), m.y, m.h, "Mount", th.fg, mw);
             hit(m, .drive, i, 0);
+            explain(m, "Mount this drive and open it", "");
         } else if (v.path.len > 1) {
             const e: Rect = .{ .x = r.x + r.w - S(34), .y = y0 + S(2), .w = S(26), .h = S(26) };
-            if (hot(e)) {
-                c.round(e, S(4), th.hover);
-                hint = if (v.removable) "Unmount and eject" else "Unmount";
-            }
+            if (hot(e)) c.round(e, S(4), th.hover);
+            explain(e, if (v.removable) "Eject: finish writing, unmount and power off, so it is safe to unplug" else if (v.remote or v.phone) "Disconnect" else "Unmount this drive", "");
             gfx.icon(&c, .eject, e.x + S(6), e.y + S(6), S(14), th.dim);
             hit(e, .eject, i, 0);
         }
@@ -451,6 +528,7 @@ fn sidebar(r: Rect) void {
     gfx.icon(&c, .net, nr.x + S(8), y + S(7), S(16), th.dim);
     _ = label(nr.x + S(34), y, nr.h, "Connect to server…", th.dim, nr.w - S(40));
     hit(nr, .cmd, @intFromEnum(Cmd.connect), 0);
+    explain(nr, "Open a folder on another computer: SMB, SFTP, FTP or WebDAV", "");
     side_total = y + S(38) + side_scroll - r.y;
 }
 fn section(r: Rect, y: i32, s: []const u8) i32 {
@@ -465,6 +543,13 @@ fn row(r: Rect, y: i32, ic: Icon, s: []const u8, on: bool, path: []const u8, act
     gfx.icon(&c, ic, b.x + S(9), y + S(7), S(16), if (on) accent else th.dim);
     _ = label(b.x + S(34), y, b.h, s, th.fg, b.w - S(if (act == .drive) 66 else 40));
     hit(b, act, i, 0);
+    // A drive shows its card instead.
+    explain(b, switch (act) {
+        .place, .pin => path,
+        .trash => "Deleted files wait here until you empty it",
+        .recent => "Files you opened lately. Turn this off in Settings",
+        else => "",
+    }, "");
     return y + S(31);
 }
 
@@ -495,11 +580,13 @@ fn pane(p: usize, r: Rect) void {
         } else if (hot(b)) c.round(b, S(6), th.hover);
         _ = label(b.x + S(11), b.y, b.h, q.title(), if (on) th.fg else th.dim, b.w - S(36));
         hit(b, .tab, i, p);
+        explain(b, if (q.kind == .dir) q.path else q.title(), "");
         if (tw > S(70)) {
             const k: Rect = .{ .x = b.x + b.w - S(25), .y = b.y + S(5), .w = S(20), .h = S(20) };
             if (hot(k)) c.round(k, S(4), th.line);
             if (on or hot(b)) gfx.icon(&c, .close, k.x + S(4), k.y + S(4), S(12), th.dim);
             hit(k, .tab_close, i, p);
+            explain(k, "Close tab", if (on) "Ctrl+W" else "");
         }
         x += tw;
     }
@@ -508,6 +595,7 @@ fn pane(p: usize, r: Rect) void {
         if (hot(plus)) c.round(plus, S(4), th.hover);
         gfx.icon(&c, .plus, plus.x + S(6), plus.y + S(5), S(14), th.dim);
         hit(plus, .tab_new, 0, p);
+        explainCmd(plus, .new_tab);
     }
 
     var a: Rect = .{ .x = r.x, .y = r.y + thh, .w = r.w, .h = r.h - thh };
@@ -552,6 +640,16 @@ fn header(a: Rect, t: *app.Tab, p: usize) void {
         _ = text.draw(&c, lx, r.y, r.h, n, fs - S(1), if (on) th.fg else th.dim, on, lw + 1);
         if (on) gfx.icon(&c, if (t.order.desc) .down else .up, lx + lw + S(3), r.y + S(9), S(10), accent);
         hit(r, .header, i, p);
+        explain(r, if (on) app.tmp("{s} first. Click to turn around", .{@as([]const u8, switch (i) {
+            1 => if (t.order.desc) "Largest" else "Smallest",
+            3 => if (t.order.desc) "Newest" else "Oldest",
+            else => if (t.order.desc) "Z" else "A",
+        })}) else switch (i) {
+            0 => "Sort by name",
+            1 => "Sort by size",
+            2 => if (noted) "Sort by folder" else "Sort by type",
+            else => "Sort by date",
+        }, "");
         x += w;
     }
     c.fill(.{ .x = a.x, .y = a.y + S(28) - 1, .w = a.w, .h = 1 }, th.line);
@@ -700,6 +798,7 @@ fn item(t: *app.Tab, k: usize, r: Rect, p: usize, active: bool) void {
         if (cutat < name.len) {
             const l2 = std.mem.trimLeft(u8, name[cutat..], " ");
             const w2 = @min(text.width(l2, fs, false), w);
+            if (text.width(l2, fs, false) > w) explain(b, name, "");
             _ = label(r.x + @divTrunc(r.w - w2, 2), pbox.y + z + S(3) + lh, lh, l2, fg, w);
         }
         return;
@@ -709,11 +808,16 @@ fn item(t: *app.Tab, k: usize, r: Rect, p: usize, active: bool) void {
     const nx = r.x + S(38);
     if (t.view == .list) {
         if (renaming) return renameField(.{ .x = nx - S(6), .y = r.y + 1, .w = r.x + r.w - nx, .h = r.h - 2 });
+        if (text.width(shown(e), fs, false) > r.x + r.w - nx - S(6)) explain(b, shown(e), "");
         _ = label(nx, r.y, r.h, shown(e), fg, r.x + r.w - nx - S(6));
         return;
     }
     const k2 = columns(r.w, t);
-    if (renaming) renameField(.{ .x = nx - S(6), .y = r.y + 1, .w = r.x + k2.name - nx, .h = r.h - 2 }) else _ = label(nx, r.y, r.h, shown(e), fg, r.x + k2.name - nx - S(8));
+    if (renaming) renameField(.{ .x = nx - S(6), .y = r.y + 1, .w = r.x + k2.name - nx, .h = r.h - 2 }) else {
+        const room = r.x + k2.name - nx - S(8);
+        if (hot(b) and text.width(shown(e), fs, false) > room) explain(.{ .x = nx, .y = b.y, .w = room, .h = b.h }, shown(e), "");
+        _ = label(nx, r.y, r.h, shown(e), fg, room);
+    }
     var x = r.x + k2.name;
     var sb: [48]u8 = undefined;
     if (!e.dir or e.sized) {
@@ -725,6 +829,12 @@ fn item(t: *app.Tab, k: usize, r: Rect, p: usize, active: bool) void {
     if (k2.kind > 0) {
         const s = if (t.kind == .dir) fsx.typeName(e, &sb) else e.note;
         _ = text.draw(&c, x + S(10), r.y, r.h, s, fs - S(1), th.dim, false, k2.kind - S(16));
+        // The place of a search result or of something in the trash.
+        if (t.kind != .dir and hot(b) and text.width(s, fs - S(1), false) > k2.kind - S(16)) {
+            const q: Rect = .{ .x = x, .y = r.y, .w = k2.kind, .h = r.h };
+            hit(q, .item, k, p);
+            explain(q, s, "");
+        }
     }
     x += k2.kind;
     if (k2.date > 0) _ = text.draw(&c, x + S(10), r.y, r.h, fsx.date(e.mtime, &sb), fs - S(1), th.dim, false, k2.date - S(12));
@@ -857,6 +967,11 @@ fn preview(r: Rect) void {
 fn fact(x: i32, y: i32, w: i32, k: []const u8, v: []const u8) i32 {
     _ = label(x, y, S(22), k, th.dim, S(90));
     _ = label(x + S(96), y, S(22), v, th.fg, w - S(96));
+    const r: Rect = .{ .x = x + S(96), .y = y, .w = w - S(96), .h = S(22) };
+    if (text.width(v, fs, false) > r.w) {
+        hit(r, .none, 0, 0);
+        explain(r, app.frame.allocator().dupe(u8, v) catch "", "");
+    }
     return y + S(22);
 }
 
@@ -895,6 +1010,7 @@ fn status(r: Rect) void {
         if (hot(xr)) c.round(xr, S(4), th.hover);
         gfx.icon(&c, .close, xr.x + S(4), xr.y + S(4), S(12), th.fg);
         hit(xr, .cancel_job, 0, 0);
+        explain(xr, app.tmp("Cancel: {s}", .{j.title}), "");
         right -= S(28);
         const bar: Rect = .{ .x = right - S(140), .y = r.y + S(12), .w = S(140), .h = S(5) };
         c.round(bar, S(2), th.line);
@@ -914,6 +1030,7 @@ fn status(r: Rect) void {
     if (t.view == .icons and act.job == null) {
         const bar: Rect = .{ .x = right - S(110), .y = r.y, .w = S(110), .h = r.h };
         slider(bar, cfg.s.icon_size, .status_slider);
+        explain(bar, "Icon size", "Ctrl++  Ctrl+-");
         right -= S(130);
     }
     if (app.updated and !chooser.on) {
@@ -923,11 +1040,8 @@ fn status(r: Rect) void {
         c.round(q, S(5), if (hot(q)) gfx.mix(accent, th.fg, 30) else accent);
         _ = text.draw(&c, q.x + S(10), q.y, q.h, s, fs - S(2), onAccent(), true, w);
         hit(q, .restart, 0, 0);
+        explain(q, "Closes this window and opens the new version with the same tabs", "");
         right -= w + S(14);
-    }
-    if (hint.len > 0) {
-        _ = small(x, r.y, r.h, hint, th.fg, right - x);
-        return;
     }
     x += small(x, r.y, r.h, app.tmp("{d} item{s}", .{ t.vis.items.len, if (t.vis.items.len == 1) "" else "s" }), th.dim, right - x) + S(18);
     if (t.nsel > 0) x += small(x, r.y, r.h, app.tmp("{d} selected, {s}", .{ t.nsel, fsx.human(t.sel_bytes, &b) }), th.fg, right - x) + S(18);
@@ -1212,6 +1326,7 @@ fn chooserBar(r: Rect) void {
         const ax = q.x + w - S(18);
         for (0..@intCast(S(5))) |k| c.fill(.{ .x = ax - S(4) + @as(i32, @intCast(k)), .y = q.y + S(14) + @as(i32, @intCast(k)), .w = @max(1, S(9) - 2 * @as(i32, @intCast(k))), .h = 1 }, th.dim);
         hit(q, .types, 0, 0);
+        explain(q, app.tmp("Which files to show: {s}", .{n}), "");
         types_at = q;
         right -= w + S(12);
     }
@@ -1255,15 +1370,27 @@ pub const toggles = [_]Toggle{
     .{ "recent", "Remember recent files" },                    .{ "restore_tabs", "Reopen tabs after a restart or crash" },
     .{ "sidebar", "Show the sidebar" },
 };
+const toggle_tips = [toggles.len][]const u8{
+    "Off is the light theme",
+    "Files and folders whose name starts with a dot",
+    "Off hides endings such as .jpg and .txt",
+    "Off shows plain icons, which is lighter on slow computers",
+    "Adds a Recent list to the sidebar. Off means nothing is remembered",
+    "Off opens your home folder each time",
+    "The list of places and drives on the left",
+};
+const accent_names = [accents.len][]const u8{ "Blue", "Amber", "Coral", "Pink", "Lilac", "Violet", "Teal", "Green", "Gray" };
 fn settingsBox() void {
     const r = box(S(460), S(502), "Settings");
     const x = r.x + S(20);
     var y = r.y + S(52);
     inline for (toggles, 0..) |t, i| {
         check(x, y, t[1], @field(cfg.s, t[0]), .toggle, i);
+        explain(.{ .x = x, .y = y, .w = S(300), .h = S(28) }, toggle_tips[i], "");
         y += S(32);
     }
     check(x, y, "Default file manager and file picker", setup.active, .default_app, 0);
+    explain(.{ .x = x, .y = y, .w = S(300), .h = S(28) }, "Other programs open folders, choose files and show downloads with Den Penthouse. Off brings back what you had before", "");
     y += S(40);
     _ = label(x, y, S(30), "Accent color", th.fg, S(110));
     for (accents, 0..) |a, i| {
@@ -1271,6 +1398,7 @@ fn settingsBox() void {
         if (a == cfg.s.accent) c.round(q.inset(-S(2)), S(14), th.fg);
         c.round(q, S(12), a);
         hit(q, .accent, i, 0);
+        explain(q, accent_names[i], "");
     }
     y += S(40);
     _ = label(x, y, S(30), "Icon size", th.fg, S(110));
@@ -1279,8 +1407,10 @@ fn settingsBox() void {
     y += S(40);
     _ = label(x, y, S(30), "Interface size", th.fg, S(110));
     button(.{ .x = x + S(120), .y = y, .w = S(32), .h = S(30) }, "-", false, .scale, 0);
+    explain(.{ .x = x + S(120), .y = y, .w = S(32), .h = S(30) }, "Smaller text and buttons", "");
     centered(.{ .x = x + S(152), .y = y, .w = S(60), .h = S(30) }, app.tmp("{d:.0}%", .{scale * 100}), th.fg, false);
     button(.{ .x = x + S(212), .y = y, .w = S(32), .h = S(30) }, "+", false, .scale, 1);
+    explain(.{ .x = x + S(212), .y = y, .w = S(32), .h = S(30) }, "Larger text and buttons", "");
     y += S(44);
     _ = small(x, y, S(20), app.tmp("Saved as plain text in {s}", .{cfg.file("penthouse.conf")}), th.dim, r.w - S(150));
     button(.{ .x = r.x + r.w - S(110), .y = r.y + r.h - S(46), .w = S(90), .h = S(32) }, "Close", true, .no, 0);
