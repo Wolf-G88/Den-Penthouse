@@ -1474,13 +1474,16 @@ fn cmdJob(tag: u32, title: []const u8, argv: []const []const u8, timeout: u32) *
     j.argv = l;
     return j;
 }
+/// The desktop may ask for a password first, as it does for drives listed in
+/// /etc/fstab, so leave time to type it. The work can be canceled meanwhile.
+const asks_ms = 5 * 60_000;
 pub fn openDrive(d: fsx.Drive) void {
     if (d.path.len > 0) return goDir(d.path);
     if (d.phone) return ops.submit(cmdJob(Tag.phone, "Looking for the phone", &.{ "gio", "mount", "-li" }, 2000));
     if (d.ntfs and !fsx.have("ntfs-3g")) return say("Install ntfs-3g to open Windows drives safely", .{});
     // "ntfs" selects ntfs-3g, which refuses to write to a drive Windows left
     // unclean, instead of the kernel driver.
-    const j = if (d.ntfs) cmdJob(Tag.mount, "Mounting", &.{ "udisksctl", "mount", "-b", d.dev, "-t", "ntfs" }, 30_000) else cmdJob(Tag.mount, "Mounting", &.{ "udisksctl", "mount", "-b", d.dev }, 30_000);
+    const j = if (d.ntfs) cmdJob(Tag.mount, "Mounting", &.{ "udisksctl", "mount", "-b", d.dev, "-t", "ntfs" }, asks_ms) else cmdJob(Tag.mount, "Mounting", &.{ "udisksctl", "mount", "-b", d.dev }, asks_ms);
     ops.submit(j);
 }
 pub fn eject(d: fsx.Drive) void {
@@ -1624,13 +1627,22 @@ pub fn firstMounts() void {
     mounts = fsx.mounts(first_mounts.allocator());
 }
 
+/// What udisks and gio print, without the names meant for programs.
+pub fn plainError(m: []const u8) []const u8 {
+    if (std.mem.indexOf(u8, m, "Error.NotAuthorized") != null) return "the password wasn't entered, so nothing changed";
+    if (std.mem.indexOf(u8, m, "Error.DeviceBusy") != null or std.mem.indexOf(u8, m, "target is busy") != null) return "a program is still using this drive";
+    const i = std.mem.indexOf(u8, m, "GDBus.Error:") orelse return m;
+    const e = std.mem.indexOfPos(u8, m, i + 12, ": ") orelse return m;
+    return m[e + 2 ..];
+}
+
 fn commandDone(j: *ops.Job) void {
     defer scan.refreshDrives();
     const a = frame.allocator();
-    if (j.tag == Tag.power) return say("{s}", .{if (j.errors == 0) "Safe to unplug" else "Unmounted. Other parts of this drive are still in use"});
+    if (j.tag == Tag.power) return say("{s}", .{if (j.errors == 0) "Safe to unplug" else if (std.mem.indexOf(u8, j.message, "NotAuthorized") != null) "Unmounted, but the drive is still powered on" else "Unmounted. Other parts of this drive are still in use"});
     if (j.errors > 0) {
         if (fsx.containsIgnoreCase(j.message, "already mounted")) return;
-        return say("{s}: {s}", .{ j.title, j.message });
+        return say("{s}: {s}", .{ j.title, plainError(j.message) });
     }
     switch (j.tag) {
         Tag.mount => if (after(j.output, " at ")) |p| goDir(a.dupe(u8, p) catch return),
@@ -1638,7 +1650,7 @@ fn commandDone(j: *ops.Job) void {
             const dev = j.argv[3];
             say("Unmounted", .{});
             if (drives) |d| for (d.list) |v| {
-                if (v.removable and std.mem.eql(u8, v.dev, dev)) ops.submit(cmdJob(Tag.power, "Ejecting", &.{ "udisksctl", "power-off", "-b", dev }, 15_000));
+                if (v.removable and std.mem.eql(u8, v.dev, dev)) ops.submit(cmdJob(Tag.power, "Ejecting", &.{ "udisksctl", "power-off", "-b", dev }, asks_ms));
             };
         },
         Tag.phone => {

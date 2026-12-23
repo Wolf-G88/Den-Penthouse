@@ -478,6 +478,8 @@ pub fn drives(a: std.mem.Allocator, ms: []const Mount) []Drive {
         var r: Drive = .{ .label = label, .dev = dev, .path = where, .removable = rem, .total = sectors * 512, .ntfs = std.mem.eql(u8, fstype, "ntfs"), .fs = fstype, .model = modelOf(a, dev) };
         for (ms) |m| if (where.len > 0 and std.mem.eql(u8, m.path, where)) {
             r.read_only = m.read_only;
+            // Which of the drivers for Windows drives is in use matters.
+            if (r.ntfs) r.fs = if (std.mem.eql(u8, m.fs, "fuseblk")) "ntfs (ntfs-3g)" else std.fmt.allocPrint(a, "ntfs ({s} in the kernel)", .{m.fs}) catch m.fs;
         };
         if (where.len > 0) if (space(where)) |s| {
             r.total = s.total;

@@ -96,6 +96,14 @@ fn realMain() !void {
     }
     // A closed pipe to a helper must not end the program.
     posix.sigaction(posix.SIG.PIPE, &.{ .handler = .{ .handler = posix.SIG.IGN }, .mask = posix.sigemptyset(), .flags = 0 }, null);
+    // Let go of the terminal we were started from. Otherwise udisksctl asks for
+    // the password there, where it can't be typed, and not in a window.
+    if (linux.syscall1(.getsid, 0) != @as(usize, @intCast(linux.getpid()))) {
+        if (posix.open("/dev/tty", .{ .ACCMODE = .RDWR, .NOCTTY = true, .CLOEXEC = true }, 0)) |t| {
+            _ = linux.ioctl(t, linux.T.IOCNOTTY, 0);
+            posix.close(t);
+        } else |_| {}
+    }
     app.home = fsx.dupe(posix.getenv("HOME") orelse "/");
     app.now = std.time.milliTimestamp();
     cfg.load();
