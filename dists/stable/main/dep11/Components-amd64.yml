@@ -68,6 +68,13 @@ Branding:
     scheme-preference: dark
     value: '#0f131b'
 Releases:
+- version: 0.2.6
+  type: stable
+  unix-timestamp: 1797984000
+  description:
+    C: >-
+      <p>Properties shows the size and the number of files and folders climbing while it counts, instead of 0 until the end.
+      It says so when something couldn't be read or the drive isn't answering, and closing it stops the count.</p>
 - version: 0.2.5
   type: stable
   unix-timestamp: 1797984000
