@@ -50,6 +50,11 @@
   </branding>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.2.5" date="2026-12-23">
+      <description>
+        <p>Right-click any place, favorite or drive in the sidebar to open it in a new tab, a new window or the other pane, and more. The trash can be opened and emptied from there too. Folders in the list also open in a new window.</p>
+      </description>
+    </release>
     <release version="0.2.4" date="2026-12-23">
       <description>
         <p>Every button says what it does, with its shortcut, when you point at it. File names that don't fit are shown in full the same way. The drive card names the NTFS driver in use, drive errors are in plain words, and there is more time to type a password when mounting.</p>

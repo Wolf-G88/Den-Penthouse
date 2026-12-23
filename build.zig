@@ -1,6 +1,6 @@
 const std = @import("std");
 
-pub const version = "0.2.4";
+pub const version = "0.2.5";
 
 pub fn build(b: *std.Build) void {
     // Fully static (musl) and baseline x86-64, so one file runs on any distro.

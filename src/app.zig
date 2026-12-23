@@ -414,14 +414,31 @@ pub fn load(t: *Tab) void {
     t.cost = std.time.milliTimestamp() - t0;
 }
 
-fn listTrash(t: *Tab, a: std.mem.Allocator) void {
+/// The trash in the home folder and those on mounted drives.
+fn trashRoots(a: std.mem.Allocator) [][]const u8 {
     var roots: List([]const u8) = .empty;
-    roots.append(a, ops.homeTrash(a)) catch return;
+    roots.append(a, ops.homeTrash(a)) catch return &.{};
     for (mounts) |m| {
         if (m.remote or !std.mem.startsWith(u8, m.dev, "/dev/")) continue;
-        roots.append(a, std.fmt.allocPrint(a, "{s}/.Trash-{d}", .{ if (m.path.len == 1) "" else m.path, linux.getuid() }) catch return) catch return;
+        roots.append(a, std.fmt.allocPrint(a, "{s}/.Trash-{d}", .{ if (m.path.len == 1) "" else m.path, linux.getuid() }) catch continue) catch {};
     }
-    for (roots.items) |r| {
+    return roots.items;
+}
+/// Everything in the trash, without the tab that shows it.
+fn trashed(a: std.mem.Allocator) [][]const u8 {
+    var l: List([]const u8) = .empty;
+    var es: List(Entry) = .empty;
+    defer es.deinit(gpa);
+    for (trashRoots(a)) |r| {
+        const files = fsx.join(a, r, "files");
+        es.clearRetainingCapacity();
+        fsx.list(a, files, true, &es) catch continue;
+        for (es.items) |e| l.append(a, fsx.join(a, files, e.name)) catch {};
+    }
+    return l.items;
+}
+fn listTrash(t: *Tab, a: std.mem.Allocator) void {
+    for (trashRoots(a)) |r| {
         const files = fsx.join(a, r, "files");
         const n = t.all.items.len;
         fsx.list(a, files, true, &t.all) catch continue;
@@ -649,17 +666,25 @@ pub fn confirmed() void {
 // ---------------------------------------------------------------- commands
 
 pub const Cmd = enum {
-    open, open_tab, open_other, open_with, new_folder, new_file, cut, copy, paste, link, rename, trash, delete, restore, empty_trash, undo,
+    open, open_tab, open_window, open_other, open_with, new_folder, new_file, cut, copy, paste, link, rename, trash, delete, restore, empty_trash, undo,
     select_all, invert, copy_path, terminal, properties, extract, zip, targz, send_to, copy_other, move_other,
     new_tab, close_tab, reopen_tab, next_tab, prev_tab, back, forward, up, home, refresh, address, find, search_all,
     dual, switch_pane, preview, sidebar, hidden, view_details, view_list, view_icons, bigger, smaller,
     sort_name, sort_size, sort_kind, sort_date, group_none, group_kind, group_date, sizes, dups, pin, theme, settings, connect, about, palette, quit,
+    // For the place in the sidebar that was right-clicked.
+    side_open, side_tab, side_window, side_other, side_terminal, side_copy_path, side_pin, side_properties, side_eject, side_empty,
+
+    /// Only makes sense in the sidebar's own menu.
+    pub fn ofSide(c: Cmd) bool {
+        return @intFromEnum(c) >= @intFromEnum(Cmd.side_open);
+    }
 };
 pub const Info = struct { label: []const u8, keys: []const u8 = "", icon: ?gfx.Icon = null };
 pub fn info(c: Cmd) Info {
     return switch (c) {
         .open => .{ .label = "Open", .keys = "Enter" },
         .open_tab => .{ .label = "Open in new tab", .keys = "Ctrl+Enter" },
+        .open_window => .{ .label = "Open in new window" },
         .open_other => .{ .label = "Open in other pane" },
         .open_with => .{ .label = "Open with…", .icon = .app },
         .new_folder => .{ .label = "New folder", .keys = "Ctrl+Shift+N", .icon = .folder },
@@ -723,6 +748,16 @@ pub fn info(c: Cmd) Info {
         .connect => .{ .label = "Connect to server…", .icon = .net },
         .about => .{ .label = "About Den Penthouse" },
         .palette => .{ .label = "All commands", .keys = "Ctrl+Shift+P", .icon = .menu },
+        .side_open => .{ .label = if (target.dev.len > 0 and target.path.len == 0) "Mount and open" else "Open", .icon = .folder },
+        .side_tab => .{ .label = "Open in new tab", .icon = .plus },
+        .side_window => .{ .label = "Open in new window", .icon = .app },
+        .side_other => .{ .label = "Open in other pane", .icon = .dual },
+        .side_terminal => .{ .label = "Terminal here", .icon = .code },
+        .side_copy_path => .{ .label = "Copy path", .icon = .copy },
+        .side_pin => .{ .label = if (pinned(target.path)) "Remove from favorites" else "Add to favorites", .icon = .star },
+        .side_properties => .{ .label = "Properties" },
+        .side_eject => .{ .label = if (target.removable) "Eject" else if (target.remote) "Disconnect" else "Unmount", .icon = .eject },
+        .side_empty => .{ .label = "Empty trash", .icon = .trash },
         .quit => .{ .label = "Quit", .keys = "Ctrl+Q" },
     };
 }
@@ -743,7 +778,7 @@ pub fn can(c: Cmd) bool {
     return switch (c) {
         .open, .copy, .copy_path, .copy_other, .send_to => n > 0,
         .properties => n > 0 or plain,
-        .open_tab, .open_other => n > 0 and blk: {
+        .open_tab, .open_window, .open_other => n > 0 and t.kind != .trash and blk: {
             const e = one() orelse break :blk n > 1;
             break :blk e.dir;
         },
@@ -759,6 +794,11 @@ pub fn can(c: Cmd) bool {
         .forward => t.fwd.items.len > 0,
         .reopen_tab => closed.items.len > 0,
         .pin => plain,
+        .side_open => target.path.len > 0 or target.dev.len > 0 or target.phone,
+        .side_tab, .side_window => target.path.len > 0 or target.dev.len > 0,
+        .side_other, .side_terminal, .side_copy_path, .side_pin, .side_properties => target.kind == .dir and target.path.len > 0,
+        .side_eject => target.path.len > 1,
+        .side_empty => target.full,
         else => true,
     };
 }
@@ -811,6 +851,10 @@ pub fn run(c: Cmd) void {
                 break;
             }
             newTab(side, .{ .kind = .dir, .path = t.full(a, &e) }, false);
+        },
+        .open_window => for (chosen(), 0..) |p, i| {
+            if (i == 12) break;
+            if (fsx.isDir(p)) newWindow(p);
         },
         .open_with => startPicker(.apps),
         .new_folder, .new_file => {
@@ -974,7 +1018,93 @@ pub fn run(c: Cmd) void {
         .about => overlay = .about,
         .palette => startPicker(.commands),
         .quit => quitting = true,
+        .side_open => openTarget(.here),
+        .side_tab => openTarget(.tab),
+        .side_window => openTarget(.window),
+        .side_other => {
+            if (!cfg.s.dual) run(.dual);
+            go(tabOf(1 - side), target.loc());
+        },
+        .side_terminal => openTerminal(target.path),
+        .side_copy_path => {
+            setClipText(target.path);
+            say("Path copied", .{});
+        },
+        .side_pin => togglePin(target.path),
+        .side_properties => showProps(&.{target.path}),
+        .side_eject => if (targetDrive()) |d| eject(d),
+        .side_empty => {
+            const l = trashed(a);
+            if (l.len == 0) return say("The trash is already empty", .{});
+            if (l.len == 1) return askConfirm(.empty, l, "Permanently delete the one item in the trash? This can't be undone.", .{});
+            askConfirm(.empty, l, "Permanently delete all {d} items in the trash? This can't be undone.", .{l.len});
+        },
     }
+}
+
+// ---------------------------------------------------------------- the sidebar's menu
+
+/// What was right-clicked in the sidebar. Drives come and go while the menu is
+/// open, so this holds copies and never a position in a list.
+pub const Target = struct {
+    kind: Kind = .dir,
+    path: []const u8 = "",
+    dev: []const u8 = "",
+    removable: bool = false,
+    remote: bool = false,
+    phone: bool = false,
+    /// There is something in the trash.
+    full: bool = false,
+
+    fn loc(t: Target) Loc {
+        return .{ .kind = t.kind, .path = t.path };
+    }
+};
+pub var target: Target = .{};
+var target_arena: std.heap.ArenaAllocator = .init(gpa);
+pub fn aim(t: Target) void {
+    _ = target_arena.reset(.free_all);
+    const a = target_arena.allocator();
+    target = t;
+    target.path = a.dupe(u8, t.path) catch "";
+    target.dev = a.dupe(u8, t.dev) catch "";
+    if (t.kind == .trash) target.full = trashed(frame.allocator()).len > 0;
+}
+pub fn aimDrive(d: fsx.Drive) void {
+    aim(.{ .path = d.path, .dev = d.dev, .removable = d.removable, .remote = d.remote or d.phone, .phone = d.phone });
+}
+/// The drive as it is now, or null when it is gone.
+fn targetDrive() ?fsx.Drive {
+    const d = drives orelse return null;
+    for (d.list) |v| {
+        if (target.dev.len > 0 and std.mem.eql(u8, v.dev, target.dev) and std.mem.eql(u8, v.path, target.path)) return v;
+        if (target.dev.len == 0 and v.phone == target.phone and std.mem.eql(u8, v.path, target.path)) return v;
+    }
+    say("It is no longer connected", .{});
+    return null;
+}
+const Where = enum(u32) { here, tab, window };
+fn openAt(l: Loc, w: Where) void {
+    switch (w) {
+        .here => go(cur(), l),
+        .tab => newTab(side, l, false),
+        .window => newWindow(switch (l.kind) {
+            .trash => "trash:///",
+            .recent => "recent:///",
+            else => l.path,
+        }),
+    }
+}
+fn openTarget(w: Where) void {
+    if (target.path.len > 0) return openAt(target.loc(), w);
+    if (targetDrive()) |d| mountDrive(d, w);
+}
+fn newWindow(what: []const u8) void {
+    var b: [std.fs.max_path_bytes]u8 = undefined;
+    var exe: []const u8 = posix.readlink("/proc/self/exe", &b) catch return;
+    // An update puts a new file in place of ours.
+    if (std.mem.endsWith(u8, exe, " (deleted)")) exe = exe[0 .. exe.len - 10];
+    if (fsx.lstat(exe) == null or !fsx.launch(&.{ exe, what }, home)) say("Couldn't open a new window", .{});
 }
 
 pub fn setSide(p: usize) void {
@@ -1050,6 +1180,10 @@ pub fn setRecent(on: bool) void {
     }
 }
 
+fn pinned(p: []const u8) bool {
+    for (cfg.pins.items) |q| if (std.mem.eql(u8, p, q)) return true;
+    return false;
+}
 fn togglePin(p: []const u8) void {
     for (cfg.pins.items, 0..) |q, i| if (std.mem.eql(u8, p, q)) {
         _ = cfg.pins.orderedRemove(i);
@@ -1343,7 +1477,7 @@ pub fn fillPicker() void {
     }.f;
     switch (pick_kind) {
         .commands => {
-            for (std.enums.values(Cmd)) |c| if (c != .palette and can(c)) {
+            for (std.enums.values(Cmd)) |c| if (c != .palette and !c.ofSide() and can(c)) {
                 const i = info(c);
                 add(q, .{ .label = i.label, .detail = i.keys, .icon = i.icon orelse .chevron, .act = .{ .cmd = c } });
             };
@@ -1401,10 +1535,12 @@ var props_arena: std.heap.ArenaAllocator = .init(gpa);
 var size_id: u32 = 0;
 
 fn openProps() void {
+    const l = chosen();
+    showProps(if (l.len > 0) l else &.{cur().path});
+}
+fn showProps(l: []const []const u8) void {
     _ = props_arena.reset(.free_all);
     const a = props_arena.allocator();
-    var l: [][]const u8 = chosen();
-    if (l.len == 0) l = a.dupe([]const u8, &.{cur().path}) catch return;
     const own = a.alloc([]const u8, l.len) catch return;
     for (l, 0..) |p, i| own[i] = a.dupe(u8, p) catch return;
     ids += 1;
@@ -1456,12 +1592,13 @@ pub fn startHash() void {
 // ---------------------------------------------------------------- drives and servers
 
 const Tag = struct {
-    const mount = 1;
     const unmount = 2;
     const power = 3;
     const gio_mount = 4;
     const gio_info = 5;
     const phone = 6;
+    /// Plus where to open it, see Where.
+    const mount_at = 10;
 };
 fn cmdJob(tag: u32, title: []const u8, argv: []const []const u8, timeout: u32) *ops.Job {
     const j = ops.create(.command);
@@ -1479,11 +1616,15 @@ fn cmdJob(tag: u32, title: []const u8, argv: []const []const u8, timeout: u32) *
 const asks_ms = 5 * 60_000;
 pub fn openDrive(d: fsx.Drive) void {
     if (d.path.len > 0) return goDir(d.path);
+    mountDrive(d, .here);
+}
+fn mountDrive(d: fsx.Drive, w: Where) void {
+    if (d.path.len > 0) return openAt(.{ .kind = .dir, .path = d.path }, w);
     if (d.phone) return ops.submit(cmdJob(Tag.phone, "Looking for the phone", &.{ "gio", "mount", "-li" }, 2000));
     if (d.ntfs and !fsx.have("ntfs-3g")) return say("Install ntfs-3g to open Windows drives safely", .{});
     // "ntfs" selects ntfs-3g, which refuses to write to a drive Windows left
     // unclean, instead of the kernel driver.
-    const j = if (d.ntfs) cmdJob(Tag.mount, "Mounting", &.{ "udisksctl", "mount", "-b", d.dev, "-t", "ntfs" }, asks_ms) else cmdJob(Tag.mount, "Mounting", &.{ "udisksctl", "mount", "-b", d.dev }, asks_ms);
+    const j = if (d.ntfs) cmdJob(Tag.mount_at + @intFromEnum(w), "Mounting", &.{ "udisksctl", "mount", "-b", d.dev, "-t", "ntfs" }, asks_ms) else cmdJob(Tag.mount_at + @intFromEnum(w), "Mounting", &.{ "udisksctl", "mount", "-b", d.dev }, asks_ms);
     ops.submit(j);
 }
 pub fn eject(d: fsx.Drive) void {
@@ -1645,7 +1786,7 @@ fn commandDone(j: *ops.Job) void {
         return say("{s}: {s}", .{ j.title, plainError(j.message) });
     }
     switch (j.tag) {
-        Tag.mount => if (after(j.output, " at ")) |p| goDir(a.dupe(u8, p) catch return),
+        Tag.mount_at...Tag.mount_at + 2 => if (after(j.output, " at ")) |p| openAt(.{ .kind = .dir, .path = a.dupe(u8, p) catch return }, @enumFromInt(j.tag - Tag.mount_at)),
         Tag.unmount => {
             const dev = j.argv[3];
             say("Unmounted", .{});

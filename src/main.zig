@@ -206,6 +206,11 @@ fn openFirstTabs(args: []const [:0]u8) void {
             opened = true;
             continue;
         }
+        if (std.mem.startsWith(u8, p, "recent:")) {
+            app.newTab(0, .{ .kind = .recent, .path = "/" }, true);
+            opened = true;
+            continue;
+        }
         if (std.mem.indexOf(u8, p, "://")) |i| if (i > 0 and std.mem.indexOfScalar(u8, p[0..i], '/') == null) {
             if (!opened) app.newTab(0, .{ .kind = .dir, .path = app.home }, true);
             opened = true;
@@ -917,6 +922,9 @@ fn press(x: *X, ev: *const X.Raw) void {
             .crumb => app.newTab(app.side, .{ .kind = .dir, .path = t.path[0..h.i] }, false),
             .place => app.newTab(app.side, .{ .kind = .dir, .path = app.places.items[h.i].path }, false),
             .pin => app.newTab(app.side, .{ .kind = .dir, .path = cfg.pins.items[h.i] }, false),
+            .trash => if (!chooser.on) app.newTab(app.side, .{ .kind = .trash, .path = "/" }, false),
+            .recent => if (!chooser.on) app.newTab(app.side, .{ .kind = .recent, .path = "/" }, false),
+            .drive => if (!chooser.on and app.drives.?.list[h.i].path.len > 0) app.newTab(app.side, .{ .kind = .dir, .path = app.drives.?.list[h.i].path }, false),
             else => {},
         }
         return;
@@ -933,10 +941,7 @@ fn press(x: *X, ev: *const X.Raw) void {
                 openMenu(px, py);
             },
             .dismiss => app.close(),
-            .pin => {
-                app.goDir(cfg.pins.items[h.i]);
-                app.run(.pin);
-            },
+            .place, .pin, .trash, .recent, .drive, .eject => sideMenu(h, px, py),
             else => {},
         }
         return;
@@ -1172,14 +1177,50 @@ fn wheel(px: i32, py: i32, dir: i32, ctrl: bool, shift: bool) void {
 fn openMenu(px: i32, py: i32) void {
     const t = app.cur();
     ui.menu_items.clearRetainingCapacity();
-    const sel = [_]?app.Cmd{ .open, .open_tab, .open_with, null, .cut, .copy, .paste, null, .copy_path, .send_to, .terminal, null, .extract, .zip, .targz, null, .rename, .trash, .properties };
+    const sel = [_]?app.Cmd{ .open, .open_tab, .open_window, .open_with, null, .cut, .copy, .paste, null, .copy_path, .send_to, .terminal, null, .extract, .zip, .targz, null, .rename, .trash, .properties };
     const none = [_]?app.Cmd{ .new_folder, .new_file, null, .paste, .link, .undo, null, .select_all, .terminal, .sizes, .dups, null, .group_kind, .group_date, .group_none, null, .pin, .refresh, .properties };
     const trash = [_]?app.Cmd{ .restore, .delete, null, .select_all, .empty_trash };
     const l: []const ?app.Cmd = if (t.kind == .trash) &trash else if (t.nsel > 0) &sel else &none;
     for (l) |c| {
-        if (c) |q| if (!app.can(q) and (q == .extract or q == .open_tab)) continue;
+        if (c) |q| if (!app.can(q) and (q == .extract or q == .open_tab or q == .open_window)) continue;
         ui.menu_items.append(gpa, c) catch {};
     }
+    showMenu(px, py);
+}
+/// The menu of a place, favorite or drive in the sidebar, or of the trash.
+fn sideMenu(h: ui.Hit, px: i32, py: i32) void {
+    if (chooser.on) return; // the picker stays in its one window
+    const place = [_]?app.Cmd{ .side_open, .side_tab, .side_window, .side_other, null, .side_terminal, .side_copy_path, .side_pin, null, .side_properties };
+    const drive = [_]?app.Cmd{ .side_open, .side_tab, .side_window, .side_other, null, .side_terminal, .side_copy_path, .side_pin, null, .side_eject };
+    const trash = [_]?app.Cmd{ .side_open, .side_tab, .side_window, null, .side_empty };
+    const recent = [_]?app.Cmd{ .side_open, .side_tab, .side_window };
+    const l: []const ?app.Cmd = switch (h.act) {
+        .place => blk: {
+            app.aim(.{ .path = app.places.items[h.i].path });
+            break :blk &place;
+        },
+        .pin => blk: {
+            app.aim(.{ .path = cfg.pins.items[h.i] });
+            break :blk &place;
+        },
+        .trash => blk: {
+            app.aim(.{ .kind = .trash, .path = "/" });
+            break :blk &trash;
+        },
+        .recent => blk: {
+            app.aim(.{ .kind = .recent, .path = "/" });
+            break :blk &recent;
+        },
+        else => blk: {
+            app.aimDrive(app.drives.?.list[h.i]);
+            break :blk &drive;
+        },
+    };
+    ui.menu_items.clearRetainingCapacity();
+    ui.menu_items.appendSlice(gpa, l) catch {};
+    showMenu(px, py);
+}
+fn showMenu(px: i32, py: i32) void {
     app.ov_x = px;
     app.ov_y = py;
     app.sel_row = 0;
