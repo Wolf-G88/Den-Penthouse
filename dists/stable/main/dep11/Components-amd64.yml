@@ -68,6 +68,13 @@ Branding:
     scheme-preference: dark
     value: '#0f131b'
 Releases:
+- version: 0.2.5
+  type: stable
+  unix-timestamp: 1797984000
+  description:
+    C: >-
+      <p>Right-click any place, favorite or drive in the sidebar to open it in a new tab, a new window or the other pane,
+      and more. The trash can be opened and emptied from there too. Folders in the list also open in a new window.</p>
 - version: 0.2.4
   type: stable
   unix-timestamp: 1797984000
