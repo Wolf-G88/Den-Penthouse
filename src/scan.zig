@@ -402,77 +402,167 @@ fn findDups(s: *Search, c: []Cand) void {
 
 // ---------------------------------------------------------------- folder sizes
 
-pub const Sized = struct { id: u32, path: []u8, bytes: u64, files: u64, dirs: u64, last: bool };
+/// What was counted for one path. A partial result is that path's count so far
+/// and replaces the partial one before it; the full result comes once, at the end.
+pub const Sized = struct {
+    id: u32,
+    path: []u8,
+    bytes: u64 = 0,
+    files: u64 = 0,
+    dirs: u64 = 0,
+    /// Folders and files that couldn't be read, so they are missing above.
+    lost_dirs: u64 = 0,
+    lost_files: u64 = 0,
+    partial: bool = false,
+    last: bool = false,
+};
 var sizes: std.ArrayList(Sized) = .empty;
-var size_gen = std.atomic.Value(u32).init(0);
 
-/// Measures each folder; a new call replaces the previous one of the same kind.
-pub fn measure(id: u32, paths: []const []const u8) void {
-    const l = gpa.alloc([]u8, paths.len) catch return;
+/// The sizes in a list and the Properties window count independently.
+pub const Counter = enum { list, props };
+var size_gen: [2]std.atomic.Value(u32) = .{ .init(0), .init(0) };
+const live_ms = 200;
+
+/// Measures each path; a new call replaces the previous one of the same kind.
+/// Properties also gets partial results. False when it couldn't start.
+pub fn measure(kind: Counter, id: u32, paths: []const []const u8) bool {
+    const l = gpa.alloc([]u8, paths.len) catch return false;
     for (paths, 0..) |p, i| l[i] = fsx.dupe(p);
-    size_gen.store(id, .release);
-    _ = spawn(sizeThread, .{ id, l });
+    size_gen[@intFromEnum(kind)].store(id, .release);
+    if (spawn(sizeThread, .{ kind, id, l })) return true;
+    for (l) |p| gpa.free(p);
+    gpa.free(l);
+    return false;
 }
-fn sizeThread(id: u32, l: [][]u8) void {
+pub fn stopMeasure(kind: Counter) void {
+    size_gen[@intFromEnum(kind)].store(0, .release);
+}
+fn sizeThread(kind: Counter, id: u32, l: [][]u8) void {
     defer gpa.free(l);
+    var n: Count = .{ .gen = &size_gen[@intFromEnum(kind)], .live = kind == .props, .r = undefined, .shown = coarse() };
     for (l, 0..) |p, i| {
-        var r: Sized = .{ .id = id, .path = p, .bytes = 0, .files = 0, .dirs = 0, .last = i + 1 == l.len };
-        if (size_gen.load(.acquire) == id) tree(id, p, &r);
-        if (size_gen.load(.acquire) != id) {
+        n.r = .{ .id = id, .path = p, .last = i + 1 == l.len };
+        if (!n.stopped()) n.tree(p);
+        if (n.stopped()) {
             gpa.free(p);
             continue;
         }
-        mu.lock();
-        sizes.append(gpa, r) catch {};
-        mu.unlock();
-        wake();
+        putSize(n.r);
     }
 }
-fn tree(id: u32, root: []const u8, r: *Sized) void {
-    const st = fsx.lstat(root) orelse return;
-    if (!fsx.isDirSt(st)) {
-        r.bytes = st.size;
-        r.files = 1;
-        return;
+fn putSize(r: Sized) void {
+    mu.lock();
+    defer wake();
+    defer mu.unlock();
+    // Only the newest partial result matters, so the list can't pile up.
+    if (sizes.items.len > 0) {
+        const e = &sizes.items[sizes.items.len - 1];
+        if (e.partial and e.id == r.id) {
+            e.* = r;
+            return;
+        }
     }
-    const dev = fsx.devOf(st);
-    var stack: std.ArrayList([]u8) = .empty;
-    defer {
-        for (stack.items) |p| gpa.free(p);
-        stack.deinit(gpa);
+    sizes.append(gpa, r) catch if (!r.partial) gpa.free(r.path);
+}
+
+/// Milliseconds from the kernel's cheap clock, good to a few of them.
+fn coarse() i64 {
+    const t = posix.clock_gettime(.MONOTONIC_COARSE) catch return 0;
+    return @as(i64, t.sec) * 1000 + @divTrunc(t.nsec, 1_000_000);
+}
+const Count = struct {
+    gen: *std.atomic.Value(u32),
+    live: bool,
+    r: Sized,
+    shown: i64,
+
+    fn stopped(n: *const Count) bool {
+        return n.gen.load(.acquire) != n.r.id;
     }
-    const buf = gpa.alignedAlloc(u8, .@"8", 64 << 10) catch return;
-    defer gpa.free(buf);
-    stack.append(gpa, fsx.dupe(root)) catch return;
-    while (stack.pop()) |dir| {
-        defer gpa.free(dir);
-        if (size_gen.load(.monotonic) != id) return;
-        const fd = posix.open(dir, .{ .DIRECTORY = true, .CLOEXEC = true, .NOFOLLOW = true }, 0) catch continue;
-        defer posix.close(fd);
-        while (true) {
-            const rc = linux.getdents64(fd, buf.ptr, buf.len);
-            if (linux.E.init(rc) != .SUCCESS or rc == 0) break;
-            var o: usize = 0;
-            while (o < rc) {
-                const d: *align(1) linux.dirent64 = @ptrCast(&buf[o]);
-                o += d.reclen;
-                const nz: [*:0]const u8 = @ptrCast(&d.name);
-                const name = std.mem.span(nz);
-                if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) continue;
-                var s: linux.Statx = undefined;
-                if (linux.E.init(linux.statx(fd, nz, linux.AT.SYMLINK_NOFOLLOW | linux.AT.NO_AUTOMOUNT, linux.STATX_BASIC_STATS, &s)) != .SUCCESS) continue;
-                if (fsx.isDirSt(s)) {
-                    if (fsx.devOf(s) != dev) continue; // another drive's space
-                    r.dirs += 1;
-                    stack.append(gpa, fsx.join(gpa, dir, name)) catch return;
-                } else {
-                    r.files += 1;
-                    r.bytes += s.size;
+    /// Shows the count so far, a few times a second.
+    fn tick(n: *Count) void {
+        if (!n.live) return;
+        const now = coarse();
+        if (now - n.shown < live_ms) return;
+        n.shown = now;
+        var p = n.r;
+        p.path = &.{};
+        p.partial = true;
+        p.last = false;
+        putSize(p);
+    }
+    fn tree(n: *Count, root: []const u8) void {
+        const r = &n.r;
+        const st = fsx.lstat(root) orelse {
+            r.lost_files += 1;
+            return;
+        };
+        if (!fsx.isDirSt(st)) {
+            r.bytes = st.size;
+            r.files = 1;
+            return;
+        }
+        const dev = fsx.devOf(st);
+        var stack: std.ArrayList([]u8) = .empty;
+        defer {
+            for (stack.items) |p| gpa.free(p);
+            stack.deinit(gpa);
+        }
+        const buf = gpa.alignedAlloc(u8, .@"8", 64 << 10) catch {
+            r.lost_dirs += 1;
+            return;
+        };
+        defer gpa.free(buf);
+        stack.append(gpa, fsx.dupe(root)) catch return;
+        while (stack.pop()) |dir| {
+            defer gpa.free(dir);
+            if (n.stopped()) return;
+            n.tick();
+            const fd = posix.open(dir, .{ .DIRECTORY = true, .CLOEXEC = true, .NOFOLLOW = true }, 0) catch |e| {
+                // Deleted since it was listed: nothing is missing.
+                if (e != error.FileNotFound) r.lost_dirs += 1;
+                continue;
+            };
+            defer posix.close(fd);
+            while (true) {
+                const rc = linux.getdents64(fd, buf.ptr, buf.len);
+                const err = linux.E.init(rc);
+                if (err != .SUCCESS and err != .NOENT) r.lost_dirs += 1;
+                if (err != .SUCCESS or rc == 0) break;
+                var o: usize = 0;
+                while (o < rc) {
+                    const d: *align(1) linux.dirent64 = @ptrCast(&buf[o]);
+                    o += d.reclen;
+                    const nz: [*:0]const u8 = @ptrCast(&d.name);
+                    const name = std.mem.span(nz);
+                    if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) continue;
+                    // For every name, because one can take a second on a struggling drive.
+                    if (n.stopped()) return;
+                    n.tick();
+                    var s: linux.Statx = undefined;
+                    switch (linux.E.init(linux.statx(fd, nz, linux.AT.SYMLINK_NOFOLLOW | linux.AT.NO_AUTOMOUNT, linux.STATX_BASIC_STATS, &s))) {
+                        .SUCCESS => {},
+                        .NOENT => continue,
+                        else => {
+                            if (d.type == linux.DT.DIR) r.lost_dirs += 1 else r.lost_files += 1;
+                            continue;
+                        },
+                    }
+                    if (fsx.isDirSt(s)) {
+                        if (fsx.devOf(s) != dev) continue; // another drive's space
+                        r.dirs += 1;
+                        stack.append(gpa, fsx.join(gpa, dir, name)) catch {
+                            r.lost_dirs += 1;
+                        };
+                    } else {
+                        r.files += 1;
+                        r.bytes += s.size;
+                    }
                 }
             }
         }
     }
-}
+};
 pub fn takeSize() ?Sized {
     mu.lock();
     defer mu.unlock();
@@ -561,4 +651,59 @@ test "search by name, text and duplicates" {
         try std.testing.expectEqual(c[2], out.items.len);
         s.stop();
     }
+}
+test "folder sizes: live, complete, stoppable" {
+    const t = std.testing;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.makePath("a/deep/er");
+    try tmp.dir.makePath("empty");
+    for (0..300) |i| {
+        var b: [32]u8 = undefined;
+        try tmp.dir.writeFile(.{ .sub_path = try std.fmt.bufPrint(&b, "a/deep/{d}", .{i}), .data = "12345" });
+    }
+    try tmp.dir.writeFile(.{ .sub_path = "one", .data = "123" });
+    const root = try tmp.dir.realpathAlloc(gpa, ".");
+    defer gpa.free(root);
+    var paths: [4][]const u8 = undefined;
+    for (&paths, [_][]const u8{ "a", "empty", "one", "gone" }) |*p, n| p.* = fsx.join(gpa, root, n);
+    defer for (paths) |p| gpa.free(p);
+
+    try t.expect(measure(.props, 7, &paths));
+    try t.expect(measure(.list, 8, paths[0..1])); // neither replaces the other
+    var got: [2]Sized = .{ .{ .id = 7, .path = &.{} }, .{ .id = 8, .path = &.{} } };
+    const end = std.time.milliTimestamp() + 10_000;
+    while (!got[0].last or !got[1].last) {
+        try t.expect(std.time.milliTimestamp() < end);
+        const r = takeSize() orelse {
+            std.Thread.sleep(std.time.ns_per_ms);
+            continue;
+        };
+        defer gpa.free(r.path);
+        if (r.partial) continue;
+        const g = &got[r.id - 7];
+        g.bytes += r.bytes;
+        g.files += r.files;
+        g.dirs += r.dirs;
+        g.lost_files += r.lost_files;
+        g.last = r.last;
+    }
+    try t.expectEqual(1503, got[0].bytes);
+    try t.expectEqual(301, got[0].files);
+    try t.expectEqual(2, got[0].dirs);
+    try t.expectEqual(1, got[0].lost_files);
+    try t.expectEqual(1500, got[1].bytes);
+
+    // A partial result replaces the one before it and gives way to the full one.
+    putSize(.{ .id = 9, .path = &.{}, .files = 1, .partial = true });
+    putSize(.{ .id = 9, .path = &.{}, .files = 2, .partial = true });
+    putSize(.{ .id = 9, .path = &.{}, .files = 3, .last = true });
+    try t.expectEqual(3, takeSize().?.files);
+    try t.expect(takeSize() == null);
+
+    // A stopped count ends without a result.
+    var gen: std.atomic.Value(u32) = .init(0);
+    var n: Count = .{ .gen = &gen, .live = false, .r = .{ .id = 5, .path = &.{} }, .shown = 0 };
+    n.tree(paths[0]);
+    try t.expectEqual(0, n.r.files);
 }

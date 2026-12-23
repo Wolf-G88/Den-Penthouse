@@ -63,6 +63,8 @@ pub const Tab = struct {
     also: List([]const u8) = .empty, // more names to select along with `want`
     nsel: usize = 0,
     sel_bytes: u64 = 0,
+    /// Selected folders whose size nobody asked for, so sel_bytes misses them.
+    sel_unknown: usize = 0,
     reload_at: i64 = 0,
     cost: i64 = 0,
     // Set while drawing
@@ -456,10 +458,11 @@ pub fn arrange(t: *Tab) void {
 pub fn count(t: *Tab) void {
     t.nsel = 0;
     t.sel_bytes = 0;
+    t.sel_unknown = 0;
     for (t.all.items) |*e| if (e.selected) {
         t.nsel += 1;
         if (!e.stated and !t.remote) fsx.fill(t.path, e);
-        t.sel_bytes += e.size;
+        if (e.dir and !e.sized) t.sel_unknown += 1 else t.sel_bytes += e.size;
     };
     dirty = true;
 }
@@ -533,6 +536,7 @@ pub fn say(comptime f: []const u8, args: anytype) void {
 }
 pub fn close() void {
     if (overlay == .about) @import("ui.zig").dropAbout();
+    if (overlay == .props) scan.stopMeasure(.props);
     overlay = .none;
     if (focus == .pick or focus == .field) focus = .list;
     for (&fields) |*f| std.crypto.secureZero(u8, f.buf.items);
@@ -913,7 +917,8 @@ pub fn run(c: Cmd) void {
             if (l.items.len == 0) return;
             ids += 1;
             size_id = ids;
-            scan.measure(size_id, l.items);
+            size_lost = 0;
+            if (!scan.measure(.list, size_id, l.items)) return say("Couldn't start counting", .{});
             say("Calculating sizes of {d} folders", .{l.items.len});
         },
         .dups => startSearch(true),
@@ -944,7 +949,7 @@ pub fn run(c: Cmd) void {
             say("Path copied", .{});
         },
         .side_pin => togglePin(target.path),
-        .side_properties => showProps(&.{target.path}),
+        .side_properties => showProps(&.{target.path}, true),
         .side_eject => if (targetDrive()) |d| eject(d),
         .side_empty => {
             const l = trashed(a);
@@ -1433,10 +1438,13 @@ pub fn pickNow(i: usize) void {
 pub const Props = struct {
     paths: [][]const u8 = &.{},
     id: u32 = 0,
-    bytes: u64 = 0,
-    files: u64 = 0,
-    dirs: u64 = 0,
+    dir: bool = false,
+    /// The paths that are finished, and the one being counted now.
+    sum: Total = .{},
+    now: Total = .{},
     done: bool = false,
+    /// When the count last moved.
+    heard: i64 = 0,
     st: ?linux.Statx = null,
     owner: []const u8 = "",
     hash: []const u8 = "",
@@ -1446,21 +1454,48 @@ pub const Props = struct {
 pub var props: Props = .{};
 var props_arena: std.heap.ArenaAllocator = .init(gpa);
 var size_id: u32 = 0;
+var size_lost: u64 = 0;
+
+/// When the open Properties window should say that the drive isn't answering.
+pub fn stallAt() ?i64 {
+    return if (overlay == .props and !props.done) props.heard + 5000 else null;
+}
+
+pub const Total = struct {
+    bytes: u64 = 0,
+    files: u64 = 0,
+    dirs: u64 = 0,
+    lost_dirs: u64 = 0,
+    lost_files: u64 = 0,
+
+    fn of(r: scan.Sized) Total {
+        return .{ .bytes = r.bytes, .files = r.files, .dirs = r.dirs, .lost_dirs = r.lost_dirs, .lost_files = r.lost_files };
+    }
+    pub fn plus(a: Total, b: Total) Total {
+        return .{ .bytes = a.bytes + b.bytes, .files = a.files + b.files, .dirs = a.dirs + b.dirs, .lost_dirs = a.lost_dirs + b.lost_dirs, .lost_files = a.lost_files + b.lost_files };
+    }
+};
 
 fn openProps() void {
     const l = chosen();
-    showProps(if (l.len > 0) l else &.{cur().path});
+    if (l.len == 0) return showProps(&.{cur().path}, true);
+    const t = cur();
+    const dir = for (t.all.items) |*e| {
+        if (e.selected) break e.dir;
+    } else false;
+    showProps(l, dir);
 }
-fn showProps(l: []const []const u8) void {
+/// `dir` says what a single path is, for network folders that can't be asked here.
+fn showProps(l: []const []const u8, dir: bool) void {
     _ = props_arena.reset(.free_all);
     const a = props_arena.allocator();
     const own = a.alloc([]const u8, l.len) catch return;
     for (l, 0..) |p, i| own[i] = a.dupe(u8, p) catch return;
     ids += 1;
-    props = .{ .paths = own, .id = ids };
+    props = .{ .paths = own, .id = ids, .dir = dir, .heard = std.time.milliTimestamp() };
     overlay = .props;
     if (!isRemote(own[0])) refreshStat();
-    scan.measure(ids, own);
+    if (!scan.measure(.props, ids, own)) props.done = true;
 }
 fn refreshStat() void {
     const a = props_arena.allocator();
@@ -1633,23 +1668,32 @@ pub fn drain() void {
         defer gpa.free(r.path);
         dirty = true;
         if (r.id == props.id) {
-            props.bytes += r.bytes;
-            props.files += r.files;
-            props.dirs += r.dirs;
+            props.heard = std.time.milliTimestamp();
+            if (r.partial) {
+                props.now = .of(r);
+                continue;
+            }
+            props.sum = props.sum.plus(.of(r));
+            props.now = .{};
             props.done = r.last;
             continue;
         }
         if (r.id != size_id) continue;
+        size_lost += r.lost_dirs + r.lost_files;
         for (panes) |p| for (p.tabs.items) |t| {
             if (t.kind != .dir or !std.mem.eql(u8, t.path, fsx.parent(r.path))) continue;
             for (t.all.items) |*e| if (std.mem.eql(u8, e.name, fsx.base(r.path))) {
                 fsx.fill(t.path, e);
+                // Nothing in it could be read: no size is better than a wrong 0.
+                if (r.files + r.dirs == 0 and r.lost_dirs + r.lost_files > 0) continue;
                 e.size = r.bytes;
                 e.sized = true;
             };
             if (r.last and t.order.by == .size) arrange(t);
         };
-        if (r.last) say("Folder sizes are ready", .{});
+        if (r.last and size_lost > 0) {
+            say("Folder sizes are ready, without {d} item{s} that couldn't be read", .{ size_lost, if (size_lost == 1) "" else "s" });
+        } else if (r.last) say("Folder sizes are ready", .{});
     }
     for (panes) |p| for (p.tabs.items) |t| if (t.search) |s| {
         const done = s.done.load(.acquire);

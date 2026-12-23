@@ -412,6 +412,12 @@ fn loop(x: *X) !void {
             app.toast = "";
             app.dirty = true;
         }
+        if (app.stallAt()) |at| {
+            if (app.now < at) next = @min(next, at) else if (app.now - at < 1000) {
+                app.dirty = true;
+                next = @min(next, at + 1000);
+            }
+        }
         if (app.focus != .list) {
             const phase = @mod(app.now - typed_at, 530);
             next = @min(next, app.now + 530 - phase);

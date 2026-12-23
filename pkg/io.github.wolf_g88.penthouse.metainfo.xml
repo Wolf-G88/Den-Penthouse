@@ -50,6 +50,11 @@
   </branding>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.2.6" date="2026-12-23">
+      <description>
+        <p>Properties shows the size and the number of files and folders climbing while it counts, instead of 0 until the end. It says so when something couldn't be read or the drive isn't answering, and closing it stops the count.</p>
+      </description>
+    </release>
     <release version="0.2.5" date="2026-12-23">
       <description>
         <p>Right-click any place, favorite or drive in the sidebar to open it in a new tab, a new window or the other pane, and more. The trash can be opened and emptied from there too. Folders in the list also open in a new window.</p>

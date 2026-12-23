@@ -1044,7 +1044,7 @@ fn status(r: Rect) void {
         right -= w + S(14);
     }
     x += small(x, r.y, r.h, app.tmp("{d} item{s}", .{ t.vis.items.len, if (t.vis.items.len == 1) "" else "s" }), th.dim, right - x) + S(18);
-    if (t.nsel > 0) x += small(x, r.y, r.h, app.tmp("{d} selected, {s}", .{ t.nsel, fsx.human(t.sel_bytes, &b) }), th.fg, right - x) + S(18);
+    if (t.nsel > 0) x += small(x, r.y, r.h, if (t.sel_unknown == 0) app.tmp("{d} selected, {s}", .{ t.nsel, fsx.human(t.sel_bytes, &b) }) else if (t.sel_unknown == t.nsel) app.tmp("{d} selected", .{t.nsel}) else app.tmp("{d} selected, {s} without the folder{s}", .{ t.nsel, fsx.human(t.sel_bytes, &b), plural(t.sel_unknown) }), th.fg, right - x) + S(18);
     if (t.search) |s| {
         const d = s.done.load(.acquire);
         x += small(x, r.y, r.h, if (t.all.items.len >= scan.max_results) "Stopped at 50,000 results" else if (d) app.tmp("Looked at {d} files", .{s.scanned.load(.monotonic)}) else app.tmp("Searching… {d} files", .{s.scanned.load(.monotonic)}), th.dim, right - x) + S(18);
@@ -1208,12 +1208,15 @@ fn check(x: i32, y: i32, s: []const u8, on: bool, act: Act, i: usize) void {
     hit(.{ .x = x, .y = y, .w = w + S(32), .h = S(28) }, act, i, 0);
 }
 
+fn plural(n: u64) []const u8 {
+    return if (n == 1) "" else "s";
+}
 fn propsBox() void {
     const p = &app.props;
     const single = p.paths.len == 1;
     const st = p.st;
     const link = p.target.len > 0;
-    const is_dir = if (st) |s| fsx.isDirSt(s) else false;
+    const is_dir = if (st) |s| fsx.isDirSt(s) else single and p.dir;
     const perms = single and st != null and !link;
     const r = box(S(500), S(if (perms) 440 else 270), if (single) (if (p.paths[0].len == 1) "/" else fsx.base(p.paths[0])) else app.tmp("{d} items", .{p.paths.len}));
     const x = r.x + S(20);
@@ -1227,8 +1230,19 @@ fn propsBox() void {
     }
     y = fact(x, y, w, "Location", fsx.parent(p.paths[0]));
     if (link) y = fact(x, y, w, "Points to", p.target);
-    y = fact(x, y, w, "Size", app.tmp("{s} ({d} bytes){s}", .{ fsx.human(p.bytes, &b2), p.bytes, if (p.done) "" else " so far…" }));
-    if (is_dir or !single) y = fact(x, y, w, "Contains", app.tmp("{d} files, {d} folders", .{ p.files, p.dirs }));
+    const t = p.sum.plus(p.now);
+    // A count that has only begun must not look like an empty folder.
+    const stalled = if (app.stallAt()) |at| app.now >= at else false;
+    const wait = if (stalled) "Waiting for the drive…" else "Counting…";
+    const lost = t.lost_dirs + t.lost_files > 0;
+    const unread = lost and t.files == 0 and t.dirs == 0;
+    y = fact(x, y, w, "Size", if (!p.done and t.bytes == 0) wait else if (unread) "Unknown, it couldn't be read" else app.tmp("{s}{s} ({d} bytes){s}", .{ if (p.done and lost) "At least " else "", fsx.human(t.bytes, &b2), t.bytes, if (p.done) "" else if (stalled) " so far, waiting for the drive…" else " so far…" }));
+    if (is_dir or !single) y = fact(x, y, w, "Contains", if (!p.done and t.files == 0) wait else if (unread) "Unknown" else app.tmp("{d} file{s}, {d} folder{s}", .{ t.files, plural(t.files), t.dirs, plural(t.dirs) }));
+    if (lost) {
+        const a = if (t.lost_dirs > 0) app.tmp("{d} folder{s}", .{ t.lost_dirs, plural(t.lost_dirs) }) else "";
+        const f = if (t.lost_files > 0) app.tmp("{d} file{s}", .{ t.lost_files, plural(t.lost_files) }) else "";
+        y = fact(x, y, w, "Not counted", app.tmp("{s}{s}{s} that couldn't be read", .{ a, if (a.len > 0 and f.len > 0) " and " else "", f }));
+    }
     var b3: [48]u8 = undefined;
     if (st) |s| {
         y = fact(x, y, w, "Modified", fsx.date(s.mtime.sec, &b3));
