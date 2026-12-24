@@ -15,6 +15,7 @@
       <li>Tabs, with every file you open in one window</li>
       <li>Formatted view for Markdown, with links, tables, lists and code</li>
       <li>Find and replace, go to line, undo and redo without limit</li>
+      <li>Shows the bytes of files that aren't text, like .o and .bin</li>
       <li>Colors for more than 25 kinds of code and settings files</li>
       <li>Keeps Windows line endings and older text formats as they were</li>
       <li>Brings back unsaved text after a crash</li>
@@ -43,6 +44,17 @@
   </branding>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.2" date="2026-12-24">
+      <description>
+        <p>Opens many more kinds of files.</p>
+        <ul>
+          <li>Files that aren't text, like .o and .bin, show their bytes and the text in them, and can't be damaged</li>
+          <li>Offered for about 150 more file types, which used to open in the browser</li>
+          <li>Colors for assembly, shaders and Unity files</li>
+          <li>An update no longer takes back a file type you gave to another program</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-23">
       <description>
         <p>First version.</p>

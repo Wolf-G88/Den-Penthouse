@@ -85,12 +85,16 @@ opens text, code and Markdown files. Markdown shows as a formatted page, with
 a switch to edit it. It has tabs, find and replace, code colors and undo, and
 brings back unsaved work after a crash.
 
+Files that aren't text, like `.o` and `.bin`, open too: every byte as a number
+with the readable text beside it, and a switch to see only the text. They are
+never changed.
+
 - Install it: add the repository above, then find it in Discover or run
   `sudo apt install den-text-editor`
 - Build and package it: `ZIG=/path/to/zig pkg/editor/make.sh`
 - Anywhere else: unpack the archive that makes and run `./install.sh`
 
 Installing makes it the default for plain text and Markdown, and for other
-text types that have no default yet. `den-text-editor --unsetup` puts back
+text types and files like `.o` and `.bin` that have no default yet. `den-text-editor --unsetup` puts back
 what was there before. Settings are in
 `~/.config/den-text-editor/den-text-editor.conf`, plain text.

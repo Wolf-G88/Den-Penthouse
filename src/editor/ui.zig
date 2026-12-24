@@ -146,7 +146,7 @@ pub fn draw(px: []u32, w: i32, h: i32) void {
     }
     const body: Rect = .{ .y = y, .w = w, .h = @max(0, foot - y) };
     const old = c.push(body);
-    if (d.reading) page(d, body) else editor(d, body);
+    if (d.reading) page(d, body) else if (d.bytes) bytesView(d, body) else editor(d, body);
     c.clip = old;
     if (dropping) {
         c.shade(body, accent, 40);
@@ -176,7 +176,7 @@ fn toolbar(r: Rect) void {
     const y = r.y + S(6);
     var x = S(8);
     const d = ed.cur();
-    const right = r.w - S(8) - S(if (d.lang.kind == .markdown) 236 else 82);
+    const right = r.w - S(8) - S(if (d.lang.kind == .markdown or d.binary) 236 else 82);
     for ([_]?Cmd{ .new, .open, .save, null, .undo, .redo, null, .cut, .copy, .paste, null, .find, .wrap }) |o| {
         if (x + b > right) break;
         if (o) |cmd| {
@@ -191,13 +191,15 @@ fn toolbar(r: Rect) void {
     iconButton(.{ .x = x, .y = y, .w = b, .h = b }, .menu);
     x -= b + S(2);
     iconButton(.{ .x = x, .y = y, .w = b, .h = b }, .dark);
-    if (d.lang.kind != .markdown) return;
-    // Two halves of one switch: how a Markdown file is shown.
+    if (d.lang.kind != .markdown and !d.binary) return;
+    // Two halves of one switch: how a Markdown file, or one that isn't text, is shown.
     const seg: Rect = .{ .x = x - S(154), .y = y + S(1), .w = S(144), .h = b - S(2) };
     c.frame(seg, S(6), th.line, th.field);
-    for ([_][]const u8{ "Read", "Edit" }, [_][]const u8{ "Show the page formatted", "Change the text" }, 0..) |s, t, i| {
+    const names: [2][]const u8 = if (d.binary) .{ "Bytes", "Text" } else .{ "Read", "Edit" };
+    const tells: [2][]const u8 = if (d.binary) .{ "Show every byte as a number", "Show the text that is in it" } else .{ "Show the page formatted", "Change the text" };
+    for (names, tells, 0..) |s, t, i| {
         const q: Rect = .{ .x = seg.x + S(2) + @as(i32, @intCast(i)) * S(70), .y = seg.y + S(2), .w = S(70), .h = seg.h - S(4) };
-        const on = d.reading == (i == 0);
+        const on = (if (d.binary) d.bytes else d.reading) == (i == 0);
         if (on) c.round(q, S(5), accent) else if (hot(q)) c.round(q, S(5), th.hover);
         centered(q, s, if (on) onAccent() else th.fg, on);
         explain(q, t, "Ctrl+E");
@@ -291,19 +293,21 @@ fn status(r: Rect) void {
     x = minus.x - S(10);
     var left: i32 = S(12);
     if (!d.reading) {
-        const l = d.lineOf(d.cur);
-        const col = std.unicode.utf8CountCodepoints(d.text()[d.lines.items[l]..d.cur]) catch 0;
-        const s = ed.tmp("Line {d} of {d}, column {d}", .{ l + 1, d.lines.items.len, col + 1 });
+        const s = if (d.bytes) ed.tmp("Byte {d} of {d} (0x{X})", .{ d.cur, d.buf.items.len, d.cur }) else blk: {
+            const l = d.lineOf(d.cur);
+            const col = std.unicode.utf8CountCodepoints(d.text()[d.lines.items[l]..d.cur]) catch 0;
+            break :blk ed.tmp("Line {d} of {d}, column {d}", .{ l + 1, d.lines.items.len, col + 1 });
+        };
         const sw = text.width(s, fs - S(1), false);
         const q: Rect = .{ .x = left - S(6), .y = r.y + S(2), .w = sw + S(12), .h = r.h - S(3) };
         if (hot(q)) c.round(q, S(4), th.hover);
         _ = small(left, r.y, r.h, s, th.dim, sw + 1);
-        explain(q, "Go to a line", "Ctrl+G");
+        explain(q, if (d.bytes) "Go to a byte" else "Go to a line", "Ctrl+G");
         hit(q, .cmd, @intFromEnum(Cmd.goto));
         left += sw + S(20);
     }
     const some = ed.picked();
-    const count = if (some.len > 0) ed.tmp("{s} selected, {s}", .{ plural(std.unicode.utf8CountCodepoints(some) catch some.len, "character"), plural(words(some), "word") }) else blk: {
+    const count = if (d.bytes) (if (some.len > 0) ed.tmp("{s} selected", .{plural(some.len, "byte")}) else "") else if (some.len > 0) ed.tmp("{s} selected, {s}", .{ plural(std.unicode.utf8CountCodepoints(some) catch some.len, "character"), plural(words(some), "word") }) else blk: {
         if (d.buf.items.len > 8 << 20) break :blk "";
         if (counted.id != d.id or counted.rev != d.rev) counted = .{ .id = d.id, .rev = d.rev, .words = words(d.text()) };
         break :blk plural(counted.words, "word");
@@ -320,7 +324,7 @@ fn status(r: Rect) void {
     if (d.read_only) parts.append(a, "Read-only") catch {};
     if (enc.len > 0) parts.append(a, enc) catch {};
     if (d.crlf) parts.append(a, "Windows line endings") catch {};
-    parts.append(a, d.lang.name) catch {};
+    parts.append(a, if (d.binary and d.lang.kind == .plain) "Not a text file" else d.lang.name) catch {};
     const s = std.mem.join(a, "   ", parts.items) catch "";
     const sw = text.width(s, fs - S(1), false);
     if (x - sw > left) {
@@ -493,6 +497,11 @@ pub fn scrollBy(rows: i32) void {
     const d = ed.cur();
     if (d.reading) {
         d.read_y += rows * S(20);
+        return;
+    }
+    if (d.bytes) {
+        // Drawing puts it back when this is past the end.
+        d.top = if (rows < 0) d.top -| @as(usize, @intCast(-rows)) else d.top + @as(usize, @intCast(rows));
         return;
     }
     const p: Spot = .{ .l = d.top, .row = d.top_row };
@@ -686,6 +695,7 @@ pub fn dragBar(py: i32, grab: i32) void {
 /// The place in the text under a point.
 pub fn offsetAt(px: i32, py: i32) usize {
     const d = ed.cur();
+    if (d.bytes) return byteAt(d, px, py);
     const n = @divFloor(py - area.y, row_h);
     if (n < 0) {
         const p = back(d, .{ .l = d.top, .row = d.top_row }, @intCast(-n));
@@ -719,6 +729,10 @@ fn spotOf(d: *Doc, off: usize) struct { Spot, Row } {
 /// One screen row up or down, or a page.
 pub fn vertical(rows: i32, extend: bool) void {
     const d = ed.cur();
+    if (d.bytes) {
+        const by = @as(usize, @abs(rows)) * d.per;
+        return ed.moveTo(if (rows > 0) @min(d.cur + by, d.buf.items.len) else if (d.cur >= by) d.cur - by else 0, extend);
+    }
     const p = spotOf(d, d.cur);
     const s = d.line(p[0].l);
     if (d.want_x < 0) d.want_x = xAt(s, p[1].start, d.cur - d.lines.items[p[0].l]);
@@ -734,6 +748,11 @@ pub fn pageRows() i32 {
 /// Start or end of the row. Home first goes to where the text begins.
 pub fn sideways(end: bool, extend: bool) void {
     const d = ed.cur();
+    if (d.bytes) {
+        const l = d.lineSpan(d.cur);
+        // A selection takes in the last byte, the cursor alone stops on it.
+        return ed.moveTo(if (!end) l[0] else if (extend or l[1] == d.buf.items.len) l[1] else l[1] - 1, extend);
+    }
     const p = spotOf(d, d.cur);
     const at = d.lines.items[p[0].l];
     const s = d.line(p[0].l);
@@ -746,6 +765,112 @@ pub fn sideways(end: bool, extend: bool) void {
         if (d.cur != ink and ink < at + p[1].end) to = ink;
     }
     ed.moveTo(to, extend);
+}
+
+// ---------------------------------------------------------------- the bytes of a file that isn't text
+
+/// The last click was in the column of characters, not of numbers.
+pub var in_chars = false;
+var chars_x: i32 = 0;
+
+/// Left edge of byte `i` of a row, in the numbers or the characters. There is
+/// a gap in the middle of the numbers.
+fn cell(i: usize, chars: bool) i32 {
+    if (chars) return chars_x + @as(i32, @intFromFloat(cw * @as(f32, @floatFromInt(i))));
+    return area.x + @as(i32, @intFromFloat(cw * (@as(f32, @floatFromInt(i * 3)) + @as(f32, if (i >= 8) 1 else 0))));
+}
+fn byteAt(d: *Doc, px: i32, py: i32) usize {
+    if (!dragging_bytes) in_chars = px >= chars_x - @as(i32, @intFromFloat(cw));
+    const row = @as(i64, @intCast(d.top)) + @divFloor(py - area.y, row_h);
+    if (row < 0) return 0;
+    const at = @as(usize, @intCast(row)) * d.per;
+    if (at >= d.buf.items.len) return d.buf.items.len;
+    const w: i32 = @intFromFloat(if (in_chars) cw else cw * 2);
+    var i: usize = 0;
+    while (i < d.per and px >= cell(i, in_chars) + @divTrunc(w, 2)) i += 1;
+    return @min(at + i, d.buf.items.len);
+}
+/// While a selection is being dragged it stays in the column it began in.
+pub var dragging_bytes = false;
+
+fn bytesView(d: *Doc, r: Rect) void {
+    _ = measure(d, r);
+    const b = d.buf.items;
+    var digits: usize = 8;
+    while (digits < 16 and b.len >> @intCast(digits * 4) != 0) digits += 1;
+    const gutter: i32 = @as(i32, @intFromFloat(cw * @as(f32, @floatFromInt(digits)))) + S(24);
+    area = .{ .x = r.x + gutter + S(12), .y = r.y + S(4), .w = @max(S(20), r.w - gutter - S(12) - bar.w - S(6)), .h = r.h - S(4) };
+    // As many in a row as fit: 16, 8 or 4.
+    var per: usize = 16;
+    while (per > 4 and cw * @as(f32, @floatFromInt(per * 4 + 3)) > @as(f32, @floatFromInt(area.w))) per /= 2;
+    if (d.per != per) {
+        d.top = d.top * d.per / per;
+        d.per = per;
+    }
+    chars_x = area.x + @as(i32, @intFromFloat(cw * @as(f32, @floatFromInt(per * 3 + 2))));
+    const n = visible();
+    const rows = (b.len + per - 1) / per;
+    if (ed.reveal) {
+        const at = @min(d.cur, b.len -| 1) / per;
+        const far = at + n < d.top or at > d.top + 2 * n;
+        if (at < d.top or at >= d.top + n) d.top = if (far) at -| n / 2 else if (at < d.top) at else at + 1 - n;
+    }
+    ed.reveal = false;
+    const max = (rows + 2) -| n;
+    d.top = @min(d.top, max);
+    d.top_row = 0;
+    d.left = 0;
+    hit(r, .text, 0);
+    c.fill(.{ .x = r.x, .y = r.y, .w = gutter, .h = r.h }, gfx.mix(th.bg, th.panel, 150));
+    hit(.{ .x = r.x, .y = r.y, .w = gutter, .h = r.h }, .numbers, 0);
+    const g = d.range();
+    const found = ed.matches();
+    const faint = gfx.mix(th.bg, th.dim, 150);
+    const old = c.push(.{ .x = r.x, .y = r.y, .w = r.w - bar.w, .h = r.h });
+    var y = area.y;
+    var l = d.top;
+    while (l < rows and y < r.y + r.h) : (l += 1) {
+        const at = l * per;
+        const s = b[at..@min(at + per, b.len)];
+        const base = text.baseline(y, row_h, size, .mono);
+        const here = g[0] == g[1] and d.cur >= at and d.cur < at + per;
+        if (here) c.fill(.{ .x = r.x + gutter, .y = y, .w = r.w, .h = row_h }, th.current);
+        var m = ed.firstHit(found, at -| 256);
+        while (m < found.len and found[m][0] < at + s.len) : (m += 1) if (found[m][1] > at)
+            rowMark(at, s.len, y, found[m][0], found[m][1], gfx.mix(th.bg, th.number, 90));
+        if (g[0] < g[1]) rowMark(at, s.len, y, g[0], g[1], sel_col);
+        var x: f32 = @floatFromInt(r.x + S(12));
+        for (0..digits) |i| x = text.put(&c, x, base, hexDigit(at >> @intCast((digits - 1 - i) * 4)), size, if (here) th.fg else faint, .mono);
+        for (s, 0..) |v, i| {
+            const plain = v >= 0x20 and v < 0x7f;
+            const col = if (v == 0) faint else if (plain) th.fg else th.number;
+            if (ed.focus == .text and ed.overlay == .none and g[0] == g[1] and at + i == d.cur) {
+                const mark = gfx.mix(th.bg, accent, if (blink) 150 else 70);
+                c.round(.{ .x = cell(i, false) - S(2), .y = y + S(1), .w = @as(i32, @intFromFloat(cw * 2)) + S(4), .h = row_h - S(2) }, S(3), mark);
+                c.fill(.{ .x = cell(i, true), .y = y + S(1), .w = @intFromFloat(@ceil(cw)), .h = row_h - S(2) }, mark);
+            }
+            const next = text.put(&c, @floatFromInt(cell(i, false)), base, hexDigit(v >> 4), size, col, .mono);
+            _ = text.put(&c, next, base, hexDigit(v), size, col, .mono);
+            if (v != ' ') _ = text.put(&c, @floatFromInt(cell(i, true)), base, if (plain) v else 0xb7, size, if (plain) th.string else faint, .mono);
+        }
+        y += row_h;
+    }
+    c.clip = old;
+    scrollBar(@intCast(d.top), @intCast(max), @intCast(rows), @intCast(n));
+}
+fn hexDigit(v: usize) u21 {
+    return "0123456789ABCDEF"[v & 15];
+}
+/// Colours what bytes `a` to `b` take up in the row that starts at `at`.
+fn rowMark(at: usize, len: usize, y: i32, a: usize, b: usize, col: u32) void {
+    if (a >= at + len or b <= at) return;
+    const p = @max(a, at) - at;
+    const q = @min(b, at + len) - at;
+    for ([_]bool{ false, true }) |chars| {
+        const x = cell(p, chars);
+        const e = cell(q - 1, chars) + @as(i32, @intFromFloat(@ceil(if (chars) cw else cw * 2)));
+        c.fill(.{ .x = x, .y = y, .w = e - x, .h = row_h }, col);
+    }
 }
 
 // ---------------------------------------------------------------- the formatted page
@@ -956,8 +1081,8 @@ fn lit(p: *md.Page, q: md.Piece, x: i32, y: i32, a: usize, b: usize, col: u32) v
 
 // ---------------------------------------------------------------- menus and boxes
 
-pub const main_menu = [_]?Cmd{ .new, .open, .save, .save_as, .reopen, .show_folder, null, .find, .replace, .goto, null, .duplicate, .line_up, .line_down, .comment, null, .read, .wrap, .numbers, .dark, .read_first, .make_default, null, .quit };
-pub const text_menu = [_]?Cmd{ .cut, .copy, .paste, null, .select_all, .find, null, .read, .copy_path, .show_folder };
+pub const main_menu = [_]?Cmd{ .new, .open, .save, .save_as, .reopen, .show_folder, null, .find, .replace, .goto, null, .duplicate, .line_up, .line_down, .comment, null, .read, .bytes, .wrap, .numbers, .dark, .read_first, .make_default, null, .quit };
+pub const text_menu = [_]?Cmd{ .cut, .copy, .paste, null, .select_all, .find, null, .read, .bytes, .copy_path, .show_folder };
 pub const page_menu = [_]?Cmd{ .copy, .select_all, null, .find, .read, null, .copy_path, .show_folder };
 pub const tab_menu = [_]?Cmd{ .save, .save_as, .close, null, .copy_path, .show_folder };
 var items: []const ?Cmd = &.{};
@@ -974,7 +1099,7 @@ pub fn openMenu(l: []const ?Cmd, px: i32, py: i32) void {
 }
 fn shows(o: ?Cmd) bool {
     const cmd = o orelse return true;
-    return cmd != .read or ed.can(.read);
+    return (cmd != .read and cmd != .bytes) or ed.can(cmd);
 }
 pub fn menuStep(down: bool) void {
     var n: usize = 0;
@@ -1086,9 +1211,9 @@ fn promptBox() void {
     const r = box(S(if (line) 320 else 560), S(142), switch (ed.prompt_for) {
         .open => "Open a file",
         .save => "Save as",
-        .line => "Go to line",
+        .line => if (ed.cur().bytes) "Go to byte" else "Go to line",
     });
-    field(.{ .x = r.x + S(20), .y = r.y + S(50), .w = r.w - S(40), .h = S(32) }, &ed.prompt, .prompt, if (line) ed.tmp("1 to {d}", .{ed.cur().lines.items.len}) else "/path/to/file");
+    field(.{ .x = r.x + S(20), .y = r.y + S(50), .w = r.w - S(40), .h = S(32) }, &ed.prompt, .prompt, if (line and ed.cur().bytes) ed.tmp("0 to {d}, or like 0x200", .{ed.cur().buf.items.len -| 1}) else if (line) ed.tmp("1 to {d}", .{ed.cur().lines.items.len}) else "/path/to/file");
     const y = r.y + r.h - S(46);
     button(.{ .x = r.x + r.w - S(104), .y = y, .w = S(84), .h = S(32) }, switch (ed.prompt_for) {
         .open => "Open",

@@ -144,6 +144,7 @@ pub fn why(e: anyerror) []const u8 {
         error.AccessDenied, error.PermissionDenied => "you don't have permission",
         error.IsDir => "it is a folder",
         error.NotAFile => "it is not a regular file",
+        error.NotText => "it is not a text file",
         error.FileTooBig => "it is larger than 1 GB",
         error.NoSpaceLeft, error.DiskQuota => "the drive is full",
         error.ReadOnlyFileSystem => "the drive is read-only",
@@ -179,7 +180,7 @@ pub fn open(path: []const u8) bool {
     d.reading = d.lang.kind == .markdown and conf.s.read_first and d.buf.items.len > 0 and d.buf.items.len < md_max;
     makeWay();
     add(d);
-    if (d.binary) say("This is not a text file, so it is shown but can't be changed", .{});
+    if (d.binary) say("This is not a text file, so its bytes are shown and can't be changed", .{});
     return true;
 }
 /// An untouched empty tab goes when something real opens.
@@ -485,6 +486,10 @@ pub fn submitPrompt() void {
     if (prompt_for == .line) {
         cancelPrompt();
         const d = cur();
+        if (d.bytes) {
+            const n = std.fmt.parseInt(usize, s, 0) catch return say("Type a number, like 512 or 0x200", .{});
+            return moveTo(@min(n, d.buf.items.len -| 1), false);
+        }
         var it = std.mem.tokenizeAny(u8, s, ":, ");
         const l = std.fmt.parseInt(usize, it.next() orelse return, 10) catch return say("Type a line number", .{});
         const at = @min(l -| 1, d.lines.items.len - 1);
@@ -733,6 +738,41 @@ pub fn field() ?*edit.Edit {
     };
 }
 
+/// The selection as other programs get it. Bytes go as the column they were
+/// picked in shows them: "7F 45 4C 46" or ".ELF".
+pub fn copied() []const u8 {
+    const s = picked();
+    if (!cur().bytes) return s;
+    const a = frame.allocator();
+    if (ui.in_chars) {
+        const o = a.alloc(u8, s.len) catch return "";
+        for (o, s) |*t, b| t.* = if (b >= 0x20 and b < 0x7f) b else '.';
+        return o;
+    }
+    const o = a.alloc(u8, s.len * 3) catch return "";
+    for (s, 0..) |b, i| o[i * 3 ..][0..3].* = std.fmt.hex(b) ++ " ".*;
+    for (o) |*t| t.* = std.ascii.toUpper(t.*);
+    return o[0..o.len -| 1];
+}
+/// What is typed as "7f 45 4c" or "0x7f454c" looks for those bytes.
+fn hexBytes(q: []const u8, out: []u8) ?[]const u8 {
+    const marked = std.mem.startsWith(u8, q, "0x");
+    if (!marked and (q.len < 5 or q[2] != ' ')) return null;
+    var n: usize = 0;
+    var i: usize = if (marked) 2 else 0;
+    while (i < q.len) {
+        if (q[i] == ' ') {
+            i += 1;
+            continue;
+        }
+        if (i + 2 > q.len or n == out.len) return null;
+        out[n] = std.fmt.parseInt(u8, q[i..][0..2], 16) catch return null;
+        n += 1;
+        i += 2;
+    }
+    return if (n > 0) out[0..n] else null;
+}
+
 // ---------------------------------------------------------------- find and replace
 
 pub var find_open = false;
@@ -751,12 +791,15 @@ fn haystack() []const u8 {
     return if (d.reading) ui.pageText() else d.text();
 }
 pub fn matches() [][2]u32 {
-    const q = find.text();
+    var q = find.text();
     if (!find_open or q.len == 0) return &.{};
     const d = cur();
+    var raw: [256]u8 = undefined;
+    const hex = if (d.bytes) hexBytes(q, &raw) else null;
+    if (hex) |b| q = b;
     var h = std.hash.Wyhash.init(@intFromBool(match_case));
     h.update(q);
-    h.update(std.mem.asBytes(&[4]u32{ d.id, d.rev, @intFromBool(d.reading), ui.pageStamp() }));
+    h.update(std.mem.asBytes(&[5]u32{ d.id, d.rev, @intFromBool(d.reading), ui.pageStamp(), @intFromBool(hex != null) }));
     const key = h.final();
     if (key == hits_key) return hits.items;
     hits_key = key;
@@ -764,7 +807,7 @@ pub fn matches() [][2]u32 {
     const s = haystack();
     var i: usize = 0;
     while (hits.items.len < most_hits) {
-        i = (if (match_case) std.mem.indexOfPos(u8, s, i, q) else std.ascii.indexOfIgnoreCasePos(s, i, q)) orelse break;
+        i = (if (match_case or hex != null) std.mem.indexOfPos(u8, s, i, q) else std.ascii.indexOfIgnoreCasePos(s, i, q)) orelse break;
         hits.append(gpa, .{ @intCast(i), @intCast(i + q.len) }) catch break;
         i += q.len;
     }
@@ -802,7 +845,8 @@ fn select(m: [2]u32) void {
 }
 fn openFind(with_replace: bool) void {
     const was = find_open;
-    const s = picked();
+    const n = picked().len;
+    const s = if (n > 0 and n < 200) copied() else "";
     if (s.len > 0 and s.len < 200 and std.mem.indexOfScalar(u8, s, '\n') == null) find.set(s);
     find_open = true;
     if (with_replace) {
@@ -892,6 +936,17 @@ pub fn read(on: bool) void {
     typed_at = now;
     dirty = true;
 }
+/// Switches a file that isn't text between its bytes and the text in it.
+fn showBytes(d: *Doc) void {
+    d.as_text = d.bytes;
+    d.cur = 0;
+    d.top = 0;
+    d.top_row = 0;
+    d.left = 0;
+    reload(d);
+    focus = .text;
+    typed_at = now;
+}
 pub fn follow(url: []const u8) void {
     const a = frame.allocator();
     const d = cur();
@@ -931,7 +986,7 @@ fn showInFolder(p: []const u8) void {
 
 pub const Cmd = enum {
     new, open, save, save_as, close, reopen, quit, undo, redo, cut, copy, paste, select_all, find, replace, find_next, find_prev, goto, duplicate, line_up, line_down, comment,
-    read, wrap, numbers, dark, bigger, smaller, normal_size, next_tab, prev_tab, read_first, make_default, show_folder, copy_path, menu,
+    read, bytes, wrap, numbers, dark, bigger, smaller, normal_size, next_tab, prev_tab, read_first, make_default, show_folder, copy_path, menu,
 };
 pub const Info = struct { label: []const u8, keys: []const u8 = "", icon: ?gfx.Icon = null };
 pub fn info(c: Cmd) Info {
@@ -953,12 +1008,13 @@ pub fn info(c: Cmd) Info {
         .replace => .{ .label = "Find and replace", .keys = "Ctrl+H" },
         .find_next => .{ .label = "Next match", .keys = "F3" },
         .find_prev => .{ .label = "Previous match", .keys = "Shift+F3" },
-        .goto => .{ .label = "Go to line...", .keys = "Ctrl+G" },
+        .goto => .{ .label = if (docs.items.len > 0 and cur().bytes) "Go to byte..." else "Go to line...", .keys = "Ctrl+G" },
         .duplicate => .{ .label = "Duplicate line", .keys = "Ctrl+D" },
         .line_up => .{ .label = "Move line up", .keys = "Alt+Up" },
         .line_down => .{ .label = "Move line down", .keys = "Alt+Down" },
         .comment => .{ .label = "Comment on or off", .keys = "Ctrl+/" },
         .read => .{ .label = "Formatted view", .keys = "Ctrl+E", .icon = .book },
+        .bytes => .{ .label = "Show as bytes", .keys = "Ctrl+E" },
         .wrap => .{ .label = "Wrap long lines", .keys = "Alt+Z", .icon = .wrap },
         .numbers => .{ .label = "Line numbers" },
         .dark => .{ .label = "Dark colors", .icon = .sun },
@@ -982,6 +1038,7 @@ pub fn checked(c: Cmd) ?bool {
         .dark => conf.s.dark,
         .read_first => conf.s.read_first,
         .read => cur().reading,
+        .bytes => cur().bytes,
         .make_default => setup.active(),
         else => null,
     };
@@ -998,6 +1055,8 @@ pub fn can(c: Cmd) bool {
         .comment => w and d.lang.line.len > 0,
         .replace => !d.binary,
         .goto => !d.reading,
+        .bytes => d.binary,
+        .wrap, .numbers => !d.bytes,
         .save => !d.binary and (unsaved(d) or d.path.len == 0),
         .save_as => !d.binary,
         .read => d.lang.kind == .markdown,
@@ -1013,6 +1072,7 @@ fn zoom(v: i32) void {
 
 pub fn run(c: Cmd) void {
     dirty = true;
+    if (c == .read and cur().binary) return showBytes(cur());
     if (!can(c)) return switch (c) {
         .read => say("Only Markdown files have a formatted view", .{}),
         .save => {},
@@ -1046,7 +1106,7 @@ pub fn run(c: Cmd) void {
             setClip(d.selected());
             typeText("", .other);
         },
-        .copy => setClip(picked()),
+        .copy => if (d.bytes and picked().len > 4 << 20) say("That is too much to copy. Select less than 4 MB", .{}) else setClip(copied()),
         .paste => if (owns_clip) paste(clip) else x.convert(x.atom("CLIPBOARD"), x.atom("UTF8_STRING"), x.atom("PENTHOUSE_SEL"), 0),
         .select_all => if (d.reading) ui.pageSelect(0, ui.pageText().len) else {
             d.sel = 0;
@@ -1067,6 +1127,7 @@ pub fn run(c: Cmd) void {
         .line_down => moveLines(d, false),
         .comment => comment(d),
         .read => read(!d.reading),
+        .bytes => showBytes(d),
         .wrap => {
             conf.s.wrap = !conf.s.wrap;
             d.left = 0;
