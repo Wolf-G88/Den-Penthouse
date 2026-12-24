@@ -1,0 +1,120 @@
+Package: den-penthouse
+Architecture: amd64
+Version: 0.2.3
+Priority: optional
+Section: utils
+Maintainer: Wolf Tech <Wolf-G88@users.noreply.github.com>
+Installed-Size: 2032
+Recommends: fonts-dejavu-core | fonts-noto-core, xdg-utils, udisks2, zip, unzip
+Suggests: xdg-desktop-portal, ntfs-3g, gvfs-backends, gvfs-fuse, ffmpegthumbnailer | ffmpeg, poppler-utils, librsvg2-bin, 7zip
+Filename: pool/den-penthouse_0.2.3_amd64.deb
+Size: 1122896
+MD5sum: 0f3ec6b919fa82878d521ed3a73200f0
+SHA1: 5c76bff7835975412c0c730ff66e340313ffb08d
+SHA256: df3d6968dda5cd7dc0b86dc30e44faa284952a8961f9306a1e409a7e6d9e06eb
+SHA512: 43acf7dbec250233425167fa56719aa2741c38b81996bd53c0fc4d1edc25e9919d8bb0e46a3c1a960fa9e7a226c6b15de68b52981fcbada5f4d3f44ecf2fe39c
+Homepage: https://github.com/Wolf-G88/Den-Penthouse
+Description: small, fast file manager
+ Den Penthouse is a file manager in one static program: tabs, two panes,
+ previews, search, duplicate finder and undo, with no background services.
+
+Package: den-penthouse
+Architecture: amd64
+Version: 0.2.4
+Priority: optional
+Section: utils
+Maintainer: Wolf Tech <Wolf-G88@users.noreply.github.com>
+Installed-Size: 2052
+Recommends: fonts-dejavu-core | fonts-noto-core, xdg-utils, udisks2, zip, unzip
+Suggests: xdg-desktop-portal, ntfs-3g, gvfs-backends, gvfs-fuse, ffmpegthumbnailer | ffmpeg, poppler-utils, librsvg2-bin, 7zip
+Filename: pool/den-penthouse_0.2.4_amd64.deb
+Size: 1129388
+MD5sum: ed3cea0cafd6a239fca9817193d8726e
+SHA1: ba29bcf492022f4222e086df06be30244ec19034
+SHA256: 5e65978c69ab952bd2a0d9ed8ce46e765a492e8462d47c51a39d5a1c57e9f0da
+SHA512: 4fc29a21da10418170e5183c8dc2dc1bebd9fb9047c088dd4a9bb1f800bf55f2b2783557d6ef47e5ec801bd54946dc0c61afd751a488136c90d5e4fde7e5b82f
+Homepage: https://github.com/Wolf-G88/Den-Penthouse
+Description: small, fast file manager
+ Den Penthouse is a file manager in one static program: tabs, two panes,
+ previews, search, duplicate finder and undo, with no background services.
+
+Package: den-penthouse
+Architecture: amd64
+Version: 0.2.5
+Priority: optional
+Section: utils
+Maintainer: Wolf Tech <Wolf-G88@users.noreply.github.com>
+Installed-Size: 2068
+Recommends: fonts-dejavu-core | fonts-noto-core, xdg-utils, udisks2, zip, unzip
+Suggests: xdg-desktop-portal, ntfs-3g, gvfs-backends, gvfs-fuse, ffmpegthumbnailer | ffmpeg, poppler-utils, librsvg2-bin, 7zip
+Filename: pool/den-penthouse_0.2.5_amd64.deb
+Size: 1133228
+MD5sum: 81996171236a5349325344b5045eae32
+SHA1: 1d187aed600268c95908d2d3501ea85fb6a8c06b
+SHA256: 226f387d8cede9272ce3bee61ada0a8cbf6b07fd2e2acdb4442d5cf44c7ccdbf
+SHA512: 7630c2c099b88c73a696bdce75062673aecca7dc2a3f04f08ea9ae473f19e6ca8fb796c51ea6f9c9555a47106738ae8880a2aa7566c7e291cf4241cb5d55a747
+Homepage: https://github.com/Wolf-G88/Den-Penthouse
+Description: small, fast file manager
+ Den Penthouse is a file manager in one static program: tabs, two panes,
+ previews, search, duplicate finder and undo, with no background services.
+
+Package: den-penthouse
+Architecture: amd64
+Version: 0.2.6
+Priority: optional
+Section: utils
+Maintainer: Wolf Tech <Wolf-G88@users.noreply.github.com>
+Installed-Size: 2076
+Recommends: fonts-dejavu-core | fonts-noto-core, xdg-utils, udisks2, zip, unzip
+Suggests: xdg-desktop-portal, ntfs-3g, gvfs-backends, gvfs-fuse, ffmpegthumbnailer | ffmpeg, poppler-utils, librsvg2-bin, 7zip
+Filename: pool/den-penthouse_0.2.6_amd64.deb
+Size: 1135688
+MD5sum: 6bca246a6e028892abf4ebf9c0dcb7bc
+SHA1: f6e950dc3552f61c1fc9352b4ad301e442552828
+SHA256: 16c0f1abc295980be183d9ff4b937afedd03bd532a1b16bd1ccaf7966af92b78
+SHA512: d77fcda726cdb83aa47f601782455be4e4c407522b75a6236f9f0f01f5fa4cf5bd7bae3099c7dd02d54aee68ab0a9c080ea61d65ab5552fb89df6f7631649f12
+Homepage: https://github.com/Wolf-G88/Den-Penthouse
+Description: small, fast file manager
+ Den Penthouse is a file manager in one static program: tabs, two panes,
+ previews, search, duplicate finder and undo, with no background services.
+
+Package: den-penthouse
+Architecture: amd64
+Version: 0.2.7
+Priority: optional
+Section: utils
+Maintainer: Wolf Tech <Wolf-G88@users.noreply.github.com>
+Installed-Size: 2096
+Recommends: fonts-dejavu-core | fonts-noto-core, xdg-utils, udisks2, zip, unzip
+Suggests: xdg-desktop-portal, ntfs-3g, gvfs-backends, gvfs-fuse, ffmpegthumbnailer | ffmpeg, poppler-utils, librsvg2-bin, 7zip
+Filename: pool/den-penthouse_0.2.7_amd64.deb
+Size: 1144312
+MD5sum: 075ca8d9f6bb304376be42491dd96482
+SHA1: 0619ca18d5ab4e7636debd2bc582985fea3d2dca
+SHA256: c38559baa18a23676c2ab3250d7b3cc9b795b0605d3f21febf2983e0923adad1
+SHA512: 6bc823f6818248c56ce9389637ff8679ffc6f55c1555e294b6149a0912eebe004b56beb45fd1f00708723538807b67c1db0b21d7c85f847c85b73a5a59c6958a
+Homepage: https://github.com/Wolf-G88/Den-Penthouse
+Description: small, fast file manager
+ Den Penthouse is a file manager in one static program: tabs, two panes,
+ previews, search, duplicate finder and undo, with no background services.
+
+Package: den-text-editor
+Architecture: amd64
+Version: 0.1.0
+Priority: optional
+Section: editors
+Maintainer: Wolf Tech <Wolf-G88@users.noreply.github.com>
+Installed-Size: 964
+Recommends: fonts-dejavu-core | fonts-noto-mono, xdg-utils
+Suggests: den-penthouse
+Filename: pool/den-text-editor_0.1.0_amd64.deb
+Size: 416420
+MD5sum: f69ee2be7e36eed87077fdc8588177c1
+SHA1: ed4a55ee3424003d0e8613d3466b82670b2d0a1a
+SHA256: 80eb82b0916a4c597ca85aa90783115fd5878bfd8a42b701bd70b781b964795e
+SHA512: f0171ca4ae2e35226a7970e42d43800f3fbf03f561bbd3b3e9b79c7976e71f28965c2d6033df3aec302731f163fe6c2ba7e4bbaa5ed9a5268d81f518da2a9172
+Homepage: https://github.com/Wolf-G88/Den-Penthouse
+Description: small, fast editor for text, code and Markdown
+ Den Text Editor opens text files in tabs and shows Markdown as a formatted
+ page. One static program, with no background services.
+

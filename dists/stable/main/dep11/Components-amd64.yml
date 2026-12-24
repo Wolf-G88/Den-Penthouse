@@ -68,6 +68,13 @@ Branding:
     scheme-preference: dark
     value: '#0f131b'
 Releases:
+- version: 0.2.7
+  type: stable
+  unix-timestamp: 1798070400
+  description:
+    C: >-
+      <p>"Open with" remembers the program: from then on that kind of file opens with it, here and in other programs that
+      follow the desktop's settings. Clear the box in that window to open a file with it just once.</p>
 - version: 0.2.6
   type: stable
   unix-timestamp: 1797984000

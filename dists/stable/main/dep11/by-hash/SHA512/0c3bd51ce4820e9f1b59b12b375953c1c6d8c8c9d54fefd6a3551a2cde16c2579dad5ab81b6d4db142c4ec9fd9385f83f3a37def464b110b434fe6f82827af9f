@@ -1,0 +1,205 @@
+---
+File: DEP-11
+Version: '1.0'
+Origin: den-penthouse-stable-main
+---
+Type: desktop-application
+ID: io.github.wolf_g88.penthouse
+Package: den-penthouse
+ProjectLicense: MIT
+Name:
+  C: Den Penthouse
+Summary:
+  C: The ultimate file manager, small and fast
+Description:
+  C: >-
+    <p>Den Penthouse is a file manager in one small program. It opens at once, stays light on memory and runs nothing in the
+    background: no indexer, no telemetry.</p>
+
+    <p>What it does:</p>
+
+    <ul><li>Tabs, two panes side by side, and details, list and icon views</li><li>Copy, move, rename and trash with undo,
+    plus renaming many files at once</li><li>Fast filter and search through subfolders, by name, size, type or text</li><li>Picture
+    and video thumbnails with a preview pane</li><li>Duplicate finder, folder sizes and SHA-256 checksums</li><li>Drives,
+    network folders and phones in the sidebar, mounted only when you ask</li><li>File picker and "show in folder" for other
+    programs</li></ul>
+Developer:
+  id: io.github.wolf_g88
+  name:
+    C: Wolf Tech
+Categories:
+- System
+- FileTools
+- FileManager
+Keywords:
+  C:
+  - files
+  - folders
+  - browse
+Url:
+  homepage: https://github.com/Wolf-G88/Den-Penthouse
+  bugtracker: https://github.com/Wolf-G88/Den-Penthouse/issues
+  vcs-browser: https://github.com/Wolf-G88/Den-Penthouse
+Icon:
+  cached:
+  - name: den-penthouse_penthouse.png
+    width: 64
+    height: 64
+  - name: den-penthouse_penthouse.png
+    width: 128
+    height: 128
+Launchable:
+  desktop-id:
+  - penthouse.desktop
+Supports:
+- control: pointing
+- control: keyboard
+Provides:
+  binaries:
+  - penthouse
+  mediatypes:
+  - inode/directory
+Branding:
+  colors:
+  - type: primary
+    scheme-preference: light
+    value: '#2f95ff'
+  - type: primary
+    scheme-preference: dark
+    value: '#0f131b'
+Releases:
+- version: 0.2.7
+  type: stable
+  unix-timestamp: 1798070400
+  description:
+    C: >-
+      <p>"Open with" remembers the program: from then on that kind of file opens with it, here and in other programs that
+      follow the desktop's settings. Clear the box in that window to open a file with it just once.</p>
+- version: 0.2.6
+  type: stable
+  unix-timestamp: 1797984000
+  description:
+    C: >-
+      <p>Properties shows the size and the number of files and folders climbing while it counts, instead of 0 until the end.
+      It says so when something couldn't be read or the drive isn't answering, and closing it stops the count.</p>
+- version: 0.2.5
+  type: stable
+  unix-timestamp: 1797984000
+  description:
+    C: >-
+      <p>Right-click any place, favorite or drive in the sidebar to open it in a new tab, a new window or the other pane,
+      and more. The trash can be opened and emptied from there too. Folders in the list also open in a new window.</p>
+- version: 0.2.4
+  type: stable
+  unix-timestamp: 1797984000
+  description:
+    C: >-
+      <p>Every button says what it does, with its shortcut, when you point at it. File names that don't fit are shown in full
+      the same way. The drive card names the NTFS driver in use, drive errors are in plain words, and there is more time to
+      type a password when mounting.</p>
+- version: 0.2.3
+  type: stable
+  unix-timestamp: 1797897600
+  description:
+    C: >-
+      <p>Available from its own software repository, so it installs and updates through Discover and apt.</p>
+- version: 0.2.2
+  type: stable
+  unix-timestamp: 1797897600
+  description:
+    C: >-
+      <p>Open source under the MIT license. Software centers show the name, publisher, license and logo. An open window says
+      when a newer version has been installed.</p>
+- version: 0.2.1
+  type: stable
+  unix-timestamp: 1797897600
+  description:
+    C: >-
+      <p>Files can be dragged onto web pages and other programs on Wayland desktops. App information for software centers.</p>
+- version: 0.2.0
+  type: stable
+  unix-timestamp: 1797897600
+  description:
+    C: >-
+      <p>Default file manager on install, file picker for other programs, and "show in folder".</p>
+- version: 0.1.1
+  type: stable
+  unix-timestamp: 1797897600
+  description:
+    C: >-
+      <p>Drive details when pointing at a drive.</p>
+- version: 0.1.0
+  type: stable
+  unix-timestamp: 1797897600
+  description:
+    C: >-
+      <p>First version.</p>
+ContentRating:
+  oars-1.1: {}
+---
+Type: desktop-application
+ID: io.github.wolf_g88.den_text_editor
+Package: den-text-editor
+ProjectLicense: MIT
+Name:
+  C: Den Text Editor
+Summary:
+  C: Read and edit text, code and Markdown
+Description:
+  C: >-
+    <p>Den Text Editor opens text files at once and stays light on memory. Markdown files show as a formatted page, and one
+    click switches to editing.</p>
+
+    <p>What it does:</p>
+
+    <ul><li>Tabs, with every file you open in one window</li><li>Formatted view for Markdown, with links, tables, lists and
+    code</li><li>Find and replace, go to line, undo and redo without limit</li><li>Colors for more than 25 kinds of code and
+    settings files</li><li>Keeps Windows line endings and older text formats as they were</li><li>Brings back unsaved text
+    after a crash</li></ul>
+Developer:
+  id: io.github.wolf_g88
+  name:
+    C: Wolf Tech
+Categories:
+- Utility
+- TextEditor
+Url:
+  homepage: https://github.com/Wolf-G88/Den-Penthouse
+  bugtracker: https://github.com/Wolf-G88/Den-Penthouse/issues
+Icon:
+  cached:
+  - name: den-text-editor_den-text-editor.png
+    width: 64
+    height: 64
+  - name: den-text-editor_den-text-editor.png
+    width: 128
+    height: 128
+Launchable:
+  desktop-id:
+  - den-text-editor.desktop
+Supports:
+- control: pointing
+- control: keyboard
+Provides:
+  binaries:
+  - den-text-editor
+  mediatypes:
+  - text/plain
+  - text/markdown
+Branding:
+  colors:
+  - type: primary
+    scheme-preference: light
+    value: '#2f95ff'
+  - type: primary
+    scheme-preference: dark
+    value: '#0f131b'
+Releases:
+- version: 0.1.0
+  type: stable
+  unix-timestamp: 1797984000
+  description:
+    C: >-
+      <p>First version.</p>
+ContentRating:
+  oars-1.1: {}
