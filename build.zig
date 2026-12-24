@@ -1,7 +1,7 @@
 const std = @import("std");
 
 pub const version = "0.2.7";
-pub const editor_version = "0.1.1";
+pub const editor_version = "0.1.2";
 
 pub fn build(b: *std.Build) void {
     // Fully static (musl) and baseline x86-64, so one file runs on any distro.

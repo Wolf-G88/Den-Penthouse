@@ -76,6 +76,24 @@ fn lists(a: std.mem.Allocator) ![][]const u8 {
     return l.items;
 }
 
+/// The list `d`, kept at `p`, with this editor in it. What was there goes into
+/// the note `old`.
+fn take(a: std.mem.Allocator, list: []const u8, old: *[]const u8, p: []const u8, main: bool, update: bool) []const u8 {
+    var d = list;
+    for (always ++ others, 0..) |t, k| {
+        const was = ini.get(d, section, t) orelse "";
+        if (std.mem.startsWith(u8, was, desktop_id)) continue;
+        // A desktop's own list only matters for what it names.
+        if (was.len == 0 and !main) continue;
+        if (was.len > 0 and (update or k >= always.len)) continue;
+        // Taken before and gone now: the user let go of it.
+        if (update and ini.get(old.*, p, t) != null) continue;
+        old.* = ini.set(a, old.*, p, t, was);
+        d = ini.set(a, d, section, t, desktop_id);
+    }
+    return d;
+}
+
 /// `auto` is the package installer: it respects a user who switched this off.
 pub fn apply(auto: bool) !void {
     var ar = std.heap.ArenaAllocator.init(gpa);
@@ -91,20 +109,7 @@ pub fn apply(auto: bool) !void {
     var old = if (std.mem.eql(u8, state, "on")) before else "";
     old = ini.set(a, old, "Integration", "state", "on");
     const ls = try lists(a);
-    for (ls, 0..) |p, i| {
-        const main = i + 1 == ls.len;
-        var d = slurp(p);
-        for (always ++ others, 0..) |t, k| {
-            const was = ini.get(d, section, t) orelse "";
-            if (std.mem.startsWith(u8, was, desktop_id)) continue;
-            // A desktop's own list only matters for what it names.
-            if (was.len == 0 and !main) continue;
-            if (was.len > 0 and (update or k >= always.len)) continue;
-            old = ini.set(a, old, p, t, was);
-            d = ini.set(a, d, section, t, desktop_id);
-        }
-        try conf.put(p, d);
-    }
+    for (ls, 0..) |p, i| try conf.put(p, take(a, slurp(p), &old, p, i + 1 == ls.len, update));
     try conf.put(note, old);
     refresh();
 }
@@ -134,4 +139,38 @@ fn refresh() void {
         _ = fsx.launch(&.{k}, null);
         break;
     };
+}
+
+test "an update keeps what the user chose since" {
+    const t = std.testing;
+    var ar = std.heap.ArenaAllocator.init(t.allocator);
+    defer ar.deinit();
+    const a = ar.allocator();
+    const have = struct {
+        fn have(d: []const u8, k: []const u8) []const u8 {
+            return ini.get(d, section, k) orelse "";
+        }
+    }.have;
+    // The first time, text is taken over and other choices stay.
+    var note: []const u8 = "";
+    const before = "[Default Applications]\ntext/plain=kate.desktop\ntext/css=kate.desktop\n";
+    var d = take(a, before, &note, "/l", true, false);
+    try t.expectEqualStrings(desktop_id, have(d, "text/plain"));
+    try t.expectEqualStrings("kate.desktop", have(d, "text/css"));
+    try t.expectEqualStrings("kate.desktop", ini.get(note, "/l", "text/plain").?);
+    // Recorded as having had no program, which isn't the same as no record.
+    try t.expectEqualStrings("", ini.get(note, "/l", "text/x-log").?);
+    try t.expect(ini.get(note, "/l", "text/css") == null);
+    // Then the user picks another program for one, clears one, and one is new.
+    d = ini.set(a, d, section, "text/plain", "vim.desktop;");
+    d = ini.set(a, d, section, "text/x-log", null);
+    d = ini.set(a, d, section, "application/octet-stream", null);
+    note = ini.set(a, note, "/l", "application/octet-stream", null);
+    d = take(a, d, &note, "/l", true, true);
+    try t.expectEqualStrings("vim.desktop;", have(d, "text/plain"));
+    try t.expectEqualStrings("", have(d, "text/x-log"));
+    try t.expectEqualStrings(desktop_id, have(d, "application/octet-stream"));
+    try t.expectEqualStrings("kate.desktop", ini.get(note, "/l", "text/plain").?);
+    // Asked for by hand, text is taken over again.
+    try t.expectEqualStrings(desktop_id, have(take(a, d, &note, "/l", true, false), "text/plain"));
 }
