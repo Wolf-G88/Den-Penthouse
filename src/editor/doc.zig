@@ -55,7 +55,14 @@ pub const Doc = struct {
     enc: Enc = .utf8,
     crlf: bool = false,
     read_only: bool = false,
+    /// Not text. It is shown and never written.
     binary: bool = false,
+    /// The user asked to see the text in it all the same.
+    as_text: bool = false,
+    /// `buf` holds the file's own bytes, shown in rows of `per`. `top` is
+    /// then a row, and there are no lines.
+    bytes: bool = false,
+    per: usize = 16,
     disk: ?Stamp = null,
     /// The change on disk the user already said to ignore.
     ignored: ?Stamp = null,
@@ -125,6 +132,15 @@ pub const Doc = struct {
             d.lines.append(gpa, @intCast(i)) catch @panic("oom");
         }
         d.states.clearRetainingCapacity();
+    }
+    /// The line around `pos` with its line break, or the row of bytes.
+    pub fn lineSpan(d: *const Doc, pos: usize) [2]usize {
+        if (d.bytes) {
+            const a = pos - pos % d.per;
+            return .{ a, @min(a + d.per, d.buf.items.len) };
+        }
+        const l = d.lineOf(pos);
+        return .{ d.lines.items[l], if (l + 1 < d.lines.items.len) d.lines.items[l + 1] else d.buf.items.len };
     }
 
     // ------------------------------------------------------------ changes
@@ -228,6 +244,10 @@ pub const Doc = struct {
 
     pub fn step(d: *const Doc, from: usize, right: bool, word: bool) usize {
         const b = d.buf.items;
+        if (d.bytes) {
+            const n: usize = if (word) 4 else 1;
+            return if (right) @min(from + n, b.len) else from -| n;
+        }
         var i = from;
         var first = true;
         var class: u2 = 0;
@@ -263,8 +283,8 @@ pub const Doc = struct {
     pub fn wordAt(d: *const Doc, pos: usize) [2]usize {
         const b = d.buf.items;
         const l = d.lineOf(pos);
-        const s: usize = d.lines.items[l];
-        const e = d.lineEnd(l);
+        const s: usize = if (d.bytes) 0 else d.lines.items[l];
+        const e = if (d.bytes) b.len else d.lineEnd(l);
         if (s == e) return .{ s, s };
         const at = if (pos >= e) e - 1 else pos;
         const k = kindOf(b[at]);
@@ -315,9 +335,21 @@ pub const Doc = struct {
         d.saved = 0;
         d.joinable = false;
         d.rev +%= 1;
-        d.binary = false;
         d.buf.deinit(gpa);
-        d.buf = decode(raw, &d.enc, &d.binary);
+        d.binary = isBinary(raw);
+        d.bytes = d.binary and !d.as_text;
+        if (d.bytes) {
+            d.enc = .utf8;
+            d.crlf = false;
+            d.buf = .{ .items = raw, .capacity = raw.len };
+            d.lines.clearRetainingCapacity();
+            d.lines.append(gpa, 0) catch @panic("oom");
+            d.states.clearRetainingCapacity();
+            d.cur = @min(d.cur, raw.len);
+            d.sel = d.cur;
+            return;
+        }
+        d.buf = decode(raw, &d.enc);
         d.crlf = false;
         const breaks = std.mem.count(u8, d.buf.items, "\n");
         // Files that mix both kinds stay as they are.
@@ -376,6 +408,7 @@ pub const Doc = struct {
     }
 
     pub fn save(d: *Doc, to: []const u8) !void {
+        if (d.binary) return error.NotText;
         var rb: [std.fs.max_path_bytes]u8 = undefined;
         const p = std.fs.cwd().realpath(to, &rb) catch to; // write through links
         const data = d.encode();
@@ -460,8 +493,27 @@ const win_high = [32]u16{
     0x90,   0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0x9d,   0x017e, 0x0178,
 };
 
+/// Whether a file is something else than text, going by how it begins: text
+/// has no zero bytes, and only text in UTF-8 has other control characters.
+fn isBinary(raw: []const u8) bool {
+    const head = raw[0..@min(raw.len, 64 << 10)];
+    for ([_]std.builtin.Endian{ .little, .big }, [_][]const u8{ "\xff\xfe", "\xfe\xff" }) |e, mark| {
+        if (raw.len % 2 != 0 or !std.mem.startsWith(u8, raw, mark)) continue;
+        var i: usize = 2;
+        while (i < head.len) : (i += 2) if (std.mem.readInt(u16, head[i..][0..2], e) == 0) return true;
+        return false;
+    }
+    var odd = false;
+    for (head) |c| switch (c) {
+        0 => return true,
+        1...7, 0x0e...0x1a, 0x1c...0x1f, 0x7f => odd = true,
+        else => {},
+    };
+    return odd and !std.unicode.utf8ValidateSlice(raw);
+}
+
 /// Takes over `raw`.
-fn decode(raw: []u8, enc: *Enc, binary: *bool) List(u8) {
+fn decode(raw: []u8, enc: *Enc) List(u8) {
     if (raw.len >= 2 and raw.len % 2 == 0 and (std.mem.startsWith(u8, raw, "\xff\xfe") or std.mem.startsWith(u8, raw, "\xfe\xff"))) wide: {
         const e: std.builtin.Endian = if (raw[0] == 0xff) .little else .big;
         var out: List(u8) = .empty;
@@ -487,7 +539,6 @@ fn decode(raw: []u8, enc: *Enc, binary: *bool) List(u8) {
         return out;
     }
     var out: List(u8) = .{ .items = raw, .capacity = raw.len };
-    binary.* = std.mem.indexOfScalar(u8, raw[0..@min(raw.len, 64 << 10)], 0) != null;
     if (std.unicode.utf8ValidateSlice(raw)) {
         enc.* = .utf8;
         if (std.mem.startsWith(u8, raw, "\xef\xbb\xbf")) {
@@ -592,7 +643,7 @@ test "every encoding comes back byte for byte" {
         .{ "\xff\xfeh\x00\r\x00\n\x00\x3d\xd8\x00\xde", .utf16le, "h\n\u{1f600}" },
         .{ "\xfe\xff\x00h\x20\xac", .utf16be, "h€" },
         .{ "caf\xe9 \x93x\x94 \x81\xff", .win1252, "café “x” \u{81}ÿ" },
-        .{ "\xff\xfe\x00\xd8", .win1252, "ÿþ\x00Ø" },
+        .{ "\xff\xfe\x01\xd8", .win1252, "ÿþ\x01Ø" },
     };
     for (cases) |c| {
         const d = made(c[0]);
@@ -611,6 +662,34 @@ test "every encoding comes back byte for byte" {
     defer gpa.free(out);
     try T.expect(d.enc == .utf8);
     try T.expectEqualStrings("→café", out);
+}
+test "a file that isn't text is shown byte for byte and never written" {
+    const elf = "\x7fELF\x02\x01\x00\x00\r\n\xff\x80\x80abc def";
+    const d = made(elf);
+    defer d.deinit();
+    try T.expect(d.binary and d.bytes);
+    try T.expectEqualStrings(elf, d.text());
+    try T.expectEqual(@as(usize, 1), d.lines.items.len);
+    // Every byte counts by itself, whatever it would mean in text.
+    try T.expectEqual(@as(usize, 12), d.step(11, true, false));
+    try T.expectEqual(@as(usize, 11), d.step(12, false, false));
+    try T.expectEqual([2]usize{ 0, 16 }, d.lineSpan(9));
+    try T.expectEqual([2]usize{ 16, elf.len }, d.lineSpan(17));
+    var tmp = T.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(.{ .sub_path = "a.o", .data = elf });
+    var b: [std.fs.max_path_bytes]u8 = undefined;
+    const p = try tmp.dir.realpath("a.o", &b);
+    try T.expectError(error.NotText, d.save(p));
+    d.as_text = true;
+    try d.load(p);
+    try T.expect(d.binary and !d.bytes and d.read_only);
+    try T.expectError(error.NotText, d.save(p));
+    var is: [99]u8 = undefined;
+    try T.expectEqualStrings(elf, try tmp.dir.readFile("a.o", &is));
+
+    for ([_][]const u8{ "\x01\x02\xff\x90", "\xff\xfe\x00\x00\x01\x00", "a\x00b" }) |s| try T.expect(isBinary(s));
+    for ([_][]const u8{ "", "\x1b[31mred\x1b[0m \xe9", "caf\xe9\r\n\x0c", "\x01 é", "\xff\xfeh\x00i\x00" }) |s| try T.expect(!isBinary(s));
 }
 test "saving keeps permissions, links and other names of the file" {
     var tmp = T.tmpDir(.{});

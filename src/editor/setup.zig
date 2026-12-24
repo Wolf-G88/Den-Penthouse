@@ -27,6 +27,33 @@ const others = [_][]const u8{
     "text/x-ruby",              "text/x-perl",             "application/x-perl",        "application/x-ruby",      "text/x-php",             "application/x-php",
     "application/sql",          "text/x-sql",              "text/x-makefile",           "text/x-cmake",            "text/x-tex",             "text/x-nfo",
     "text/x-systemd-unit",
+    "text/x-asm", "text/x-fortran", "text/x-pascal", "text/x-lisp", "text/x-emacs-lisp", "text/x-common-lisp", "text/x-scheme", "text/x-clojure",
+    "text/x-tcl", "text/tcl", "text/x-awk", "text/x-gawk", "text/x-nawk", "application/x-awk", "text/x-m4", "application/x-m4", "text/x-bcpl",
+    "text/x-forth", "text/x-execline", "text/x-objective-c", "text/x-objc++src", "text/x-msdos-batch", "application/x-bat", "text/x-ms-regedit",
+    "text/x-wine-extension-reg", "text/x-po", "text/x-gettext-translation", "text/x-gettext-translation-template", "text/x-texinfo", "text/x-luatex",
+    "text/x-bibtex", "text/troff", "text/x-info", "text/x-systemtap", "text/x-modulefile", "text/x-file", "text/x-dmtf-mif", "text/x-kotlin",
+    "text/x-scala", "text/x-groovy", "text/x-swift", "text/x-dart", "application/vnd.dart", "text/x-typescript", "application/typescript",
+    "application/vnd.coffeescript", "text/x-haskell", "text/x-literate-haskell", "text/x-erlang", "text/x-elixir", "text/x-ocaml", "text/x-nim",
+    "text/x-crystal", "text/julia", "text/x-matlab", "text/x-basic", "text/x-vb", "text/x-cobol", "text/x-adasrc", "text/x-eiffel", "text/x-genie",
+    "text/x-vala", "text/x-dsrc", "text/x-verilog", "text/x-svsrc", "text/x-vhdl", "text/x-qml", "text/x-meson", "text/x-dbus-service",
+    "text/x-rpm-spec", "text/x-devicetree-source", "text/x-scss", "text/x-sass", "text/x-less", "text/x-twig", "text/x-rst", "text/org",
+    "text/x-typst", "text/x-setext", "text/x-todo-txt", "text/x-changelog", "text/x-authors", "text/x-credits", "text/x-copying", "text/x-install",
+    "text/x-reject", "text/x-iptables", "text/x-ldif", "text/x-moc", "text/x-idl", "text/x-gherkin", "text/vnd.graphviz", "text/turtle", "text/sgml",
+    "text/tab-separated-values", "text/csv-schema", "text/cache-manifest", "text/rfc822-headers", "text/PGP", "text/x.gcode", "text/x-gcode",
+    "application/x-csh", "application/x-fishscript", "application/x-powershell", "application/x-setupscript", "application/x-shared-library-la",
+    "application/xml-dtd", "application/rdf+xml", "application/xslt+xml", "application/x-gdscript", "application/x-godot-project",
+    "application/x-godot-shader", "application/x-gnuplot", "application/x-profile", "application/x-lz4+json", "application/schema+json",
+    "application/ld+json", "application/geo+json", "application/json5", "application/x-wine-extension-ini",
+    // Not text. The editor shows their bytes; without this they end up in the
+    // browser, which takes whatever no program is named for. Kinds that belong
+    // to other programs (archives, pictures, Windows programs) stay out.
+    "application/octet-stream", "application/x-object", "application/x-sharedlib", "application/x-executable", "application/x-pie-executable",
+    "application/x-archive", "application/x-core", "application/x-coredump", "application/x-mach-binary", "application/x-python-bytecode",
+    "application/x-bytecode.python", "application/x-java", "application/x-java-applet", "application/wasm", "application/x-elc",
+    "application/x-nekovm-bytecode", "application/x-gettext-translation", "application/x-terminfo", "application/x-terminfo2",
+    "application/x-linux-journal", "application/x-bplist", "application/x-dbm", "application/x-gdbm", "application/x-tokyocabinet-hash",
+    "application/x-git", "application/x-numpy-data", "application/x-edid-dump", "application/x-ms-pdb", "application/x-ms-dmp", "application/x-dmp",
+    "application/x-raspberry-eeprom", "application/cbor",
 };
 
 fn slurp(p: []const u8) []const u8 {
@@ -58,6 +85,8 @@ pub fn apply(auto: bool) !void {
     const before = slurp(note);
     const state = ini.get(before, "Integration", "state") orelse "";
     if (auto and std.mem.eql(u8, state, "off")) return;
+    // An update adds new types and leaves every choice made since alone.
+    const update = auto and std.mem.eql(u8, state, "on");
     // Asking twice must not record our own lines as the earlier ones.
     var old = if (std.mem.eql(u8, state, "on")) before else "";
     old = ini.set(a, old, "Integration", "state", "on");
@@ -70,7 +99,7 @@ pub fn apply(auto: bool) !void {
             if (std.mem.startsWith(u8, was, desktop_id)) continue;
             // A desktop's own list only matters for what it names.
             if (was.len == 0 and !main) continue;
-            if (was.len > 0 and k >= always.len) continue;
+            if (was.len > 0 and (update or k >= always.len)) continue;
             old = ini.set(a, old, p, t, was);
             d = ini.set(a, d, section, t, desktop_id);
         }

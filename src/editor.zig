@@ -622,7 +622,7 @@ fn press(x: *X, ev: *const X.Raw) void {
             if (ed.locked(ed.cur())) return;
             ed.focus = .text;
             const own = owns_primary;
-            const s = if (own) fsx.dupe(ed.picked()) else "";
+            const s = if (own) fsx.dupe(ed.copied()) else "";
             defer if (own) gpa.free(s);
             ed.moveTo(ui.offsetAt(px, py), false);
             if (own) ed.paste(s) else x.convert(primary, x.atom("UTF8_STRING"), x.atom("PENTHOUSE_SEL"), time);
@@ -668,9 +668,9 @@ fn press(x: *X, ev: *const X.Raw) void {
         },
         .numbers => {
             const d = ed.cur();
-            const l = d.lineOf(ui.offsetAt(px, py));
             unit = .line;
-            origin = .{ d.lines.items[l], lineAfter(l) };
+            origin = d.lineSpan(ui.offsetAt(px, py));
+            ui.dragging_bytes = true;
             ed.focus = .text;
             gesture = .select;
             extendTo(px, py);
@@ -679,6 +679,7 @@ fn press(x: *X, ev: *const X.Raw) void {
             const d = ed.cur();
             ed.focus = .text;
             const o = ui.offsetAt(px, py);
+            ui.dragging_bytes = true;
             gesture = .select;
             unit = switch (clicks.n) {
                 2 => .word,
@@ -692,7 +693,7 @@ fn press(x: *X, ev: *const X.Raw) void {
             origin = switch (unit) {
                 .char => .{ o, o },
                 .word => d.wordAt(o),
-                .line => .{ d.lines.items[d.lineOf(o)], lineAfter(d.lineOf(o)) },
+                .line => d.lineSpan(o),
             };
             d.sel = origin[0];
             d.cur = origin[1];
@@ -718,10 +719,6 @@ fn dismiss() void {
         else => {},
     }
 }
-fn lineAfter(l: usize) usize {
-    const d = ed.cur();
-    return if (l + 1 < d.lines.items.len) d.lines.items[l + 1] else d.buf.items.len;
-}
 fn wordIn(s: []const u8, o: usize) [2]usize {
     const kind = @import("editor/doc.zig").Doc.kindOf;
     var a = o;
@@ -745,7 +742,7 @@ fn extendTo(px: i32, py: i32) void {
     const q: [2]usize = switch (unit) {
         .char => .{ o, o },
         .word => d.wordAt(o),
-        .line => .{ d.lines.items[d.lineOf(o)], lineAfter(d.lineOf(o)) },
+        .line => d.lineSpan(o),
     };
     if (o < origin[0]) {
         d.sel = origin[1];
@@ -799,6 +796,7 @@ fn release(x: *X, ev: *const X.Raw) void {
     const was = gesture;
     gesture = .none;
     ui.dragging = false;
+    ui.dragging_bytes = false;
     if (was != .select) return;
     if (pressed_link != 0 and ed.cur().reading) {
         const u = fsx.dupe(ui.linkUrl(pressed_link));
@@ -901,7 +899,7 @@ fn sendSelection(x: *X, ev: *const X.Raw) void {
     if (prop == 0) prop = target;
     const utf = x.atom("UTF8_STRING");
     const plain = x.atom("text/plain;charset=utf-8");
-    const s = if (sel == primary) ed.picked() else ed.clip;
+    const s = if (sel == primary) ed.copied() else ed.clip;
     if (target == x.atom("TARGETS")) {
         x.setProp(who, prop, 4, 32, std.mem.sliceAsBytes(&[_]u32{ target, utf, plain, x.atom("text/plain") }));
     } else if (target == utf or target == plain or target == x.atom("text/plain")) {
