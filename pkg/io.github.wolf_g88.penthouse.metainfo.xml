@@ -50,6 +50,11 @@
   </branding>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.2.7" date="2026-12-24">
+      <description>
+        <p>"Open with" remembers the program: from then on that kind of file opens with it, here and in other programs that follow the desktop's settings. Clear the box in that window to open a file with it just once.</p>
+      </description>
+    </release>
     <release version="0.2.6" date="2026-12-23">
       <description>
         <p>Properties shows the size and the number of files and folders climbing while it counts, instead of 0 until the end. It says so when something couldn't be read or the drive isn't answering, and closing it stops the count.</p>

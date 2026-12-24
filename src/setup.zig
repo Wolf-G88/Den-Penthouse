@@ -31,7 +31,7 @@ fn slurp(p: []const u8) []const u8 {
     return std.fs.cwd().readFileAlloc(gpa, p, 4 << 20) catch "";
 }
 /// Writes beside and renames, following a link so dotfile setups keep theirs.
-fn put(p_in: []const u8, data: []const u8) !void {
+pub fn put(p_in: []const u8, data: []const u8) !void {
     var b: [std.fs.max_path_bytes]u8 = undefined;
     const p = std.fs.cwd().realpath(p_in, &b) catch p_in;
     try std.fs.cwd().makePath(fsx.parent(p));
@@ -47,10 +47,10 @@ fn xdg(name: []const u8, fallback: []const u8) []const u8 {
     const v = posix.getenv(name) orelse "";
     return if (v.len > 0 and v[0] == '/') v else fsx.join(gpa, posix.getenv("HOME") orelse "/", fallback);
 }
-fn configHome() []const u8 {
+pub fn configHome() []const u8 {
     return xdg("XDG_CONFIG_HOME", ".config");
 }
-fn dataHome() []const u8 {
+pub fn dataHome() []const u8 {
     return xdg("XDG_DATA_HOME", ".local/share");
 }
 
@@ -227,10 +227,14 @@ fn unit(a: std.mem.Allocator, exe: []const u8, name: []const u8, arg: []const u8
     return std.fmt.allocPrint(a, mark ++ "[D-BUS Service]\nName={s}\nExec=\"{s}\" {s}\n", .{ name, exe, arg });
 }
 
+/// KDE keeps its own copy of which program opens what.
+pub fn refreshKde() void {
+    if (fsx.have("kbuildsycoca6")) _ = fsx.launch(&.{"kbuildsycoca6"}, null) else if (fsx.have("kbuildsycoca5")) _ = fsx.launch(&.{"kbuildsycoca5"}, null);
+}
 /// Makes running programs notice. Returns whether another file manager holds
 /// the "show in folder" name right now.
 fn refresh(portal: bool) bool {
-    if (fsx.have("kbuildsycoca6")) _ = fsx.launch(&.{"kbuildsycoca6"}, null) else if (fsx.have("kbuildsycoca5")) _ = fsx.launch(&.{"kbuildsycoca5"}, null);
+    refreshKde();
     var bus = dbus.Bus.connect() catch return false;
     defer posix.close(bus.fd);
     bus.reloadConfig();

@@ -8,6 +8,8 @@ const fsx = @import("fsx.zig");
 const ops = @import("ops.zig");
 const scan = @import("scan.zig");
 const cfg = @import("config.zig");
+const setup = @import("setup.zig");
+const assoc = @import("assoc.zig");
 const gfx = @import("gfx.zig");
 const chooser = @import("chooser.zig");
 pub const gpa = std.heap.smp_allocator;
@@ -1048,10 +1050,20 @@ pub fn openFile(p: []const u8) void {
         return askConfirm(.run, &.{p}, "Run the program \"{s}\"?", .{fsx.base(p)});
     }
     addRecent(p);
+    // Asked here first: xdg-open doesn't find the choice on every desktop.
+    if (assoc.programFor(a, assoc.kindOf(a, p, !isRemote(p)))) |ap| if (startApp(ap, &.{p})) return;
     const argv: []const []const u8 = if (fsx.have("xdg-open")) &.{ "xdg-open", p } else if (fsx.have("gio")) &.{ "gio", "open", p } else {
         return startPicker(.apps);
     };
     if (!fsx.launch(a.dupe([]const u8, argv) catch return, fsx.parent(p))) say("Couldn't open {s}", .{fsx.base(p)});
+}
+
+fn startApp(ap: fsx.App, files: []const []const u8) bool {
+    const a = frame.allocator();
+    var argv: List([]const u8) = .empty;
+    if (ap.terminal) argv.appendSlice(a, &.{ "x-terminal-emulator", "-e" }) catch return false;
+    argv.appendSlice(a, fsx.execArgs(a, ap.exec, files)) catch return false;
+    return fsx.launch(argv.items, fsx.parent(files[0]));
 }
 
 fn openTerminal(dir: []const u8) void {
@@ -1346,6 +1358,12 @@ pub var pick_edit: Edit = .{};
 pub var picks: List(Pick) = .empty;
 var pick_arena: std.heap.ArenaAllocator = .init(gpa);
 var apps: []fsx.App = &.{};
+/// "Open with" keeps the choice for these kinds of files.
+pub var pick_always = true;
+pub var pick_keys: []const []const u8 = &.{};
+pub var pick_what: []const u8 = "";
+/// The program that opens them now.
+var pick_current: []const u8 = "";
 
 pub fn startPicker(k: PickKind) void {
     pick_kind = k;
@@ -1353,8 +1371,38 @@ pub fn startPicker(k: PickKind) void {
     overlay = .picker;
     focus = .pick;
     _ = pick_arena.reset(.free_all);
-    if (k == .apps) apps = fsx.apps(pick_arena.allocator());
+    if (k == .apps) {
+        apps = fsx.apps(pick_arena.allocator());
+        findKinds(pick_arena.allocator());
+    }
     fillPicker();
+}
+
+fn findKinds(a: std.mem.Allocator) void {
+    pick_always = true;
+    pick_what = "";
+    pick_current = "";
+    var keys: List([]const u8) = .empty;
+    var first: assoc.Kind = undefined;
+    var same = true;
+    const t = cur();
+    for (t.all.items) |*e| {
+        // Never for folders: those belong to the file manager.
+        if (!e.selected or e.dir) continue;
+        const p = t.full(a, e);
+        const k = assoc.kindOf(a, p, !isRemote(p));
+        const key = k.key orelse continue;
+        if (keys.items.len == 0) first = k else if (!std.mem.eql(u8, first.ext, k.ext)) same = false;
+        for (keys.items) |o| {
+            if (std.mem.eql(u8, o, key)) break;
+        } else keys.append(a, key) catch return;
+    }
+    pick_keys = keys.items;
+    if (pick_keys.len == 0) return;
+    pick_what = if (!same) "these kinds of files" else if (first.ext.len > 0) (std.fmt.allocPrint(a, ".{s} files", .{first.ext}) catch return) else "files like this one";
+    if (pick_keys.len == 1) if (assoc.programFor(a, first)) |ap| {
+        pick_current = ap.id;
+    };
 }
 
 pub const Place = struct { label: []const u8, path: []const u8, icon: gfx.Icon };
@@ -1404,7 +1452,7 @@ pub fn fillPicker() void {
                 for (cfg.pins.items) |p| add(q, .{ .label = fsx.base(p), .detail = p, .icon = .star, .act = .{ .dir = p } });
             }
         },
-        .apps => for (apps, 0..) |p, i| add(q, .{ .label = p.name, .icon = .app, .act = .{ .app = i } }),
+        .apps => for (apps, 0..) |p, i| add(q, .{ .label = p.name, .detail = if (std.mem.eql(u8, p.id, pick_current)) "Opens them now" else "", .icon = .app, .act = .{ .app = i } }),
         .send => {
             for (places.items) |p| add(q, .{ .label = p.label, .detail = p.path, .icon = p.icon, .act = .{ .send = p.path } });
             for (cfg.pins.items) |p| add(q, .{ .label = fsx.base(p), .detail = p, .icon = .star, .act = .{ .send = p } });
@@ -1423,12 +1471,12 @@ pub fn pickNow(i: usize) void {
         .send => |d| transfer(l, d, false),
         .app => |k| {
             const ap = apps[k];
-            const a = frame.allocator();
-            var argv: List([]const u8) = .empty;
-            if (ap.terminal) argv.appendSlice(a, &.{ "x-terminal-emulator", "-e" }) catch return;
-            argv.appendSlice(a, fsx.execArgs(a, ap.exec, l)) catch return;
             for (l) |f| addRecent(f);
-            if (!fsx.launch(argv.items, fsx.parent(l[0]))) say("Couldn't start {s}", .{ap.name});
+            if (!startApp(ap, l)) return say("Couldn't start {s}", .{ap.name});
+            if (!pick_always or pick_keys.len == 0) return;
+            assoc.choose(frame.allocator(), pick_keys, ap.id) catch return say("Opened it, but couldn't save {s} for next time", .{ap.name});
+            setup.refreshKde();
+            say("From now on {s} open with {s}", .{ pick_what, ap.name });
         },
     }
 }

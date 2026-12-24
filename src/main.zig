@@ -763,6 +763,7 @@ fn overlayKey(k: u32, shift: bool) bool {
             K.up => app.sel_row -|= 1,
             K.page_down => app.sel_row = @min(app.sel_row + ui.pick_rows, app.picks.items.len -| 1),
             K.page_up => app.sel_row -|= ui.pick_rows,
+            K.tab => app.pick_always = !app.pick_always,
             else => return false,
         },
         .batch, .connect => {
@@ -1044,6 +1045,7 @@ fn press(x: *X, ev: *const X.Raw) void {
             app.run(c);
         },
         .pick => app.pickNow(h.i),
+        .always => app.pick_always = !app.pick_always,
         .yes => app.confirmed(),
         .no => app.close(),
         .answer => {

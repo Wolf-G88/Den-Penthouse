@@ -539,45 +539,29 @@ fn gvfsLabel(a: std.mem.Allocator, n: []const u8) []const u8 {
 
 // ---------------------------------------------------------------- programs
 
-pub const App = struct { name: []const u8, exec: []const u8, terminal: bool, mime: []const u8 };
+pub const App = struct { id: []const u8, name: []const u8 = "", exec: []const u8 = "", terminal: bool = false, mime: []const u8 = "", hidden: bool = false, removed: bool = false };
 
+fn appDirs(a: std.mem.Allocator) [6][]const u8 {
+    const home = posix.getenv("HOME") orelse "";
+    return .{
+        join(a, home, ".local/share/applications"),    join(a, home, ".local/share/flatpak/exports/share/applications"),
+        "/var/lib/flatpak/exports/share/applications", "/usr/local/share/applications",
+        "/usr/share/applications",                     "/var/lib/snapd/desktop/applications",
+    };
+}
 pub fn apps(a: std.mem.Allocator) []App {
     var out: std.ArrayList(App) = .empty;
     var seen: std.StringHashMapUnmanaged(void) = .empty;
-    const home = posix.getenv("HOME") orelse "";
-    const dirs = [_][]const u8{
-        join(a, home, ".local/share/applications"),              join(a, home, ".local/share/flatpak/exports/share/applications"),
-        "/var/lib/flatpak/exports/share/applications",           "/usr/local/share/applications",
-        "/usr/share/applications",                               "/var/lib/snapd/desktop/applications",
-    };
-    for (dirs) |dn| {
+    for (appDirs(a)) |dn| {
         var d = std.fs.cwd().openDir(dn, .{ .iterate = true }) catch continue;
         defer d.close();
         var it = d.iterate();
         while (it.next() catch null) |e| {
             if (!std.mem.endsWith(u8, e.name, ".desktop") or seen.contains(e.name)) continue;
-            seen.put(a, a.dupe(u8, e.name) catch continue, {}) catch {};
-            const data = d.readFileAlloc(a, e.name, 1 << 20) catch continue;
-            var r: App = .{ .name = "", .exec = "", .terminal = false, .mime = "" };
-            var skip = false;
-            var main = false;
-            var lines = std.mem.tokenizeScalar(u8, data, '\n');
-            while (lines.next()) |l| {
-                if (l[0] == '[') {
-                    main = std.mem.startsWith(u8, l, "[Desktop Entry]");
-                    continue;
-                }
-                if (!main) continue;
-                const eq = std.mem.indexOfScalar(u8, l, '=') orelse continue;
-                const k = std.mem.trim(u8, l[0..eq], " ");
-                const v = std.mem.trim(u8, l[eq + 1 ..], " \r");
-                if (std.mem.eql(u8, k, "Name")) r.name = v;
-                if (std.mem.eql(u8, k, "Exec")) r.exec = v;
-                if (std.mem.eql(u8, k, "MimeType")) r.mime = v;
-                if (std.mem.eql(u8, k, "Terminal")) r.terminal = std.mem.eql(u8, v, "true");
-                if ((std.mem.eql(u8, k, "NoDisplay") or std.mem.eql(u8, k, "Hidden")) and std.mem.eql(u8, v, "true")) skip = true;
-            }
-            if (!skip and r.name.len > 0 and r.exec.len > 0) out.append(a, r) catch {};
+            const id = a.dupe(u8, e.name) catch continue;
+            seen.put(a, id, {}) catch {};
+            const r = parseApp(id, d.readFileAlloc(a, id, 1 << 20) catch continue);
+            if (!r.hidden and !r.removed and r.name.len > 0 and r.exec.len > 0) out.append(a, r) catch {};
         }
     }
     std.mem.sort(App, out.items, {}, struct {
@@ -586,6 +570,43 @@ pub fn apps(a: std.mem.Allocator) []App {
         }
     }.lt);
     return out.items;
+}
+/// The installed program with this desktop file, also when menus don't show it.
+pub fn appById(a: std.mem.Allocator, id: []const u8) ?App {
+    if (id.len == 0 or std.mem.indexOfScalar(u8, id, '/') != null) return null;
+    for (appDirs(a)) |dn| {
+        const data = std.fs.cwd().readFileAlloc(a, join(a, dn, id), 1 << 20) catch continue;
+        const r = parseApp(a.dupe(u8, id) catch return null, data);
+        if (r.removed or r.exec.len == 0) return null;
+        const argv = execArgs(a, r.exec, &.{});
+        if (argv.len == 0) return null;
+        const there = if (argv[0].len > 0 and argv[0][0] == '/') stat(argv[0]) != null else have(argv[0]);
+        return if (there) r else null;
+    }
+    return null;
+}
+fn parseApp(id: []const u8, data: []const u8) App {
+    var r: App = .{ .id = id };
+    var main = false;
+    var lines = std.mem.tokenizeScalar(u8, data, '\n');
+    while (lines.next()) |l| {
+        if (l[0] == '[') {
+            main = std.mem.startsWith(u8, l, "[Desktop Entry]");
+            continue;
+        }
+        if (!main) continue;
+        const eq = std.mem.indexOfScalar(u8, l, '=') orelse continue;
+        const k = std.mem.trim(u8, l[0..eq], " ");
+        const v = std.mem.trim(u8, l[eq + 1 ..], " \r");
+        const yes = std.mem.eql(u8, v, "true");
+        if (std.mem.eql(u8, k, "Name")) r.name = v;
+        if (std.mem.eql(u8, k, "Exec")) r.exec = v;
+        if (std.mem.eql(u8, k, "MimeType")) r.mime = v;
+        if (std.mem.eql(u8, k, "Terminal")) r.terminal = yes;
+        if (std.mem.eql(u8, k, "NoDisplay")) r.hidden = yes;
+        if (std.mem.eql(u8, k, "Hidden")) r.removed = yes;
+    }
+    return r;
 }
 
 /// Splits a desktop file's Exec line and puts the files where %f/%u stand.
