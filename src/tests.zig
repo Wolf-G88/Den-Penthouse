@@ -7,6 +7,7 @@ test {
     _ = @import("dbus.zig");
     _ = @import("chooser.zig");
     _ = @import("setup.zig");
+    _ = @import("assoc.zig");
 }
 
 test "drive errors read plainly" {

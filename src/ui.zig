@@ -17,7 +17,7 @@ const Cmd = app.Cmd;
 
 pub const Act = enum {
     none, tab, tab_close, tab_new, crumb, address, search, search_go, search_clear, cmd, place, trash, recent, pin, drive, eject, header, item, bg, scroll,
-    split_side, split_preview, menu_item, pick, overlay, dismiss, field, yes, no, answer, answer_all, mode, hash, toggle, accent, slider, scale, undo, cancel_job, rename, connect, batch, status_slider, copy_hash, name, accept, refuse, types, type_pick, choice, default_app, restart,
+    split_side, split_preview, menu_item, pick, overlay, dismiss, field, yes, no, answer, answer_all, mode, hash, toggle, accent, slider, scale, undo, cancel_job, rename, connect, batch, status_slider, copy_hash, name, accept, refuse, types, type_pick, choice, default_app, restart, always,
 };
 pub const Hit = struct { r: Rect, act: Act, i: usize = 0, pane: usize = 0 };
 pub var hits: std.ArrayList(Hit) = .empty;
@@ -1127,7 +1127,8 @@ fn menu() void {
 
 pub const pick_rows = 12;
 fn picker() void {
-    const r = box(S(520), S(62 + 34 * pick_rows), "");
+    const keep = app.pick_kind == .apps and app.pick_keys.len > 0;
+    const r = box(S(520), S(62 + 34 * pick_rows) + if (keep) S(44) else 0, "");
     field(.{ .x = r.x + S(12), .y = r.y + S(12), .w = r.w - S(24), .h = S(36) }, &app.pick_edit, true, switch (app.pick_kind) {
         .commands => "Type a command or a place",
         .apps => "Open with which program?",
@@ -1148,6 +1149,11 @@ fn picker() void {
         _ = small(q.x + q.w - dw - S(10), y, q.h, p.detail, th.dim, dw + 1);
         hit(q, .pick, i, 0);
         y += S(34);
+    }
+    if (keep) {
+        const q: Rect = .{ .x = r.x + S(18), .y = r.y + r.h - S(40), .w = r.w - S(36), .h = S(28) };
+        check(q.x, q.y, app.tmp("Always open {s} with it", .{app.pick_what}), app.pick_always, .always, 0);
+        explain(q, "Off: only this once", "Tab");
     }
 }
 

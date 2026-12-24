@@ -1,6 +1,6 @@
 # Den Penthouse: overview
 
-*December 23, 2026. Current release: 0.2.6.*
+*December 24, 2026. Current release: 0.2.7.*
 
 Den Penthouse is a file manager for Linux, made by **Wolf Tech** and written in
 **Zig**. It looks and works in a familiar, Windows-like way, but it is a native
@@ -42,6 +42,7 @@ computers will differ.
 **Working with files**
 - Copy, move, rename, trash and restore, with undo
 - Rename many files at once by pattern
+- "Open with" remembers the program you pick for that kind of file, or opens it just once
 - Pack zip and tar.gz; unpack those and, with a helper program, 7z and rar
 - Drag and drop inside the app and with other programs, including web pages
 
@@ -134,3 +135,4 @@ sudo apt install den-penthouse
 | 0.2.4 | A tooltip on every button, clearer drive messages, the NTFS driver on the drive card |
 | 0.2.5 | Right-click menus in the sidebar for places, favorites, drives and the trash, including new tab, new window and Empty trash |
 | 0.2.6 | Folder size and file count climb live in Properties, and it says when something could not be read |
+| 0.2.7 | "Open with" remembers the program for that kind of file |
