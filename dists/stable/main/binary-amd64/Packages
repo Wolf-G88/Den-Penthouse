@@ -118,3 +118,23 @@ Description: small, fast editor for text, code and Markdown
  Den Text Editor opens text files in tabs and shows Markdown as a formatted
  page. One static program, with no background services.
 
+Package: den-text-editor
+Architecture: amd64
+Version: 0.1.2
+Priority: optional
+Section: editors
+Maintainer: Wolf Tech <Wolf-G88@users.noreply.github.com>
+Installed-Size: 980
+Recommends: fonts-dejavu-core | fonts-noto-mono, xdg-utils
+Suggests: den-penthouse
+Filename: pool/den-text-editor_0.1.2_amd64.deb
+Size: 424312
+MD5sum: dadaf8b1d38c9b1d115d30d915001b90
+SHA1: 72865c5a57f4f53e9cbe71b7e941e5189ae3219d
+SHA256: 613eefbb124c005906e8260cbec21a1e31c3a0644cb8caa6803d5e803da5eec1
+SHA512: 8396fc05e10ceef7bf2900b38a383e52f71b7fea03088a0eada52d0fd3a6acdd511453a31db6fa42a1de5f989f5f0dce917216fab0a3349b1f8287723522d14f
+Homepage: https://github.com/Wolf-G88/Den-Penthouse
+Description: small, fast editor for text, code and Markdown
+ Den Text Editor opens text files in tabs and shows Markdown as a formatted
+ page. One static program, with no background services.
+
