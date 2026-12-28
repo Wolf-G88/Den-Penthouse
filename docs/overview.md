@@ -1,6 +1,6 @@
 # Den Penthouse: overview
 
-*December 28, 2026. Current release: 0.2.8.*
+*December 28, 2026. Current release: 0.2.9.*
 
 Den Penthouse is a file manager for Linux, made by **Wolf Tech** and written in
 **Zig**. It looks and works in a familiar, Windows-like way, but it is a native
@@ -84,7 +84,7 @@ a program asks for it, and it closes by itself afterwards.
 - Its own X11 client and its own software drawing, without a toolkit
 - On Wayland desktops such as KDE Plasma it runs through XWayland
 - Public domain `stb` code for fonts and pictures
-- Helper programs do specialist jobs when installed: udisks2 for drives, gvfs
+- Helper programs do specialist jobs when installed: udisks2 for drives (zmount on Zig OS), gvfs
   for network folders, ffmpeg for video thumbnails
 
 ## What has been tested
@@ -137,3 +137,4 @@ sudo apt install den-penthouse
 | 0.2.6 | Folder size and file count climb live in Properties, and it says when something could not be read |
 | 0.2.7 | "Open with" remembers the program for that kind of file |
 | 0.2.8 | True progress and quick unmounting when copying to USB drives, much faster moves of many small files, no flicker while dragging |
+| 0.2.9 | Opens and ejects USB and Windows drives on Zig OS |
