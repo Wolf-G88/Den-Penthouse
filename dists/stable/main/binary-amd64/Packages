@@ -98,6 +98,26 @@ Description: small, fast file manager
  Den Penthouse is a file manager in one static program: tabs, two panes,
  previews, search, duplicate finder and undo, with no background services.
 
+Package: den-penthouse
+Architecture: amd64
+Version: 0.2.8
+Priority: optional
+Section: utils
+Maintainer: Wolf Tech <Wolf-G88@users.noreply.github.com>
+Installed-Size: 2108
+Recommends: fonts-dejavu-core | fonts-noto-core, xdg-utils, udisks2, zip, unzip
+Suggests: xdg-desktop-portal, ntfs-3g, gvfs-backends, gvfs-fuse, ffmpegthumbnailer | ffmpeg, poppler-utils, librsvg2-bin, 7zip
+Filename: pool/den-penthouse_0.2.8_amd64.deb
+Size: 1147908
+MD5sum: ff4b060ba9761b8a9eae0bb011488d44
+SHA1: 67c7ad4add12daffdc3e46988cb236fb2356076f
+SHA256: 250e7557f767930f177974fd39ccd90a0fb8fe955abc0d8e15f323352c6ccb58
+SHA512: 667a5df2b9e20770fa6952f8b2e74450f8dde7e68d18ec26d5cbf866f13083e6246626e395f44b6d614ebd4ec5a3be7fe495dd6f9ad0b5ffd34b39107e495a80
+Homepage: https://github.com/Wolf-G88/Den-Penthouse
+Description: small, fast file manager
+ Den Penthouse is a file manager in one static program: tabs, two panes,
+ previews, search, duplicate finder and undo, with no background services.
+
 Package: den-text-editor
 Architecture: amd64
 Version: 0.1.0
