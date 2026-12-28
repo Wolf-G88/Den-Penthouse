@@ -1617,6 +1617,9 @@ pub fn openDrive(d: fsx.Drive) void {
 fn mountDrive(d: fsx.Drive, w: Where) void {
     if (d.path.len > 0) return openAt(.{ .kind = .dir, .path = d.path }, w);
     if (d.phone) return ops.submit(cmdJob(Tag.phone, "Looking for the phone", &.{ "gio", "mount", "-li" }, 2000));
+    // It picks the driver itself, and opens a Windows drive that wasn't shut
+    // down properly read-only.
+    if (fsx.usesZmount()) return ops.submit(cmdJob(Tag.mount_at + @intFromEnum(w), "Mounting", &.{ "zmount", "mount", d.dev }, asks_ms));
     if (d.ntfs and !fsx.have("ntfs-3g")) return say("Install ntfs-3g to open Windows drives safely", .{});
     // "ntfs" selects ntfs-3g, which refuses to write to a drive Windows left
     // unclean, instead of the kernel driver.
@@ -1627,7 +1630,8 @@ pub fn eject(d: fsx.Drive) void {
     // Step out first, or our own tabs would keep the drive busy.
     for (panes) |p| for (p.tabs.items) |t| if (fsx.under(t.path, d.path)) go(t, .{ .kind = .dir, .path = home });
     if (d.dev.len > 0) {
-        const j = cmdJob(Tag.unmount, "Writing the last data", &.{ "udisksctl", "unmount", "-b", d.dev }, 0);
+        const argv: []const []const u8 = if (fsx.usesZmount()) &.{ "zmount", "unmount", d.dev } else &.{ "udisksctl", "unmount", "-b", d.dev };
+        const j = cmdJob(Tag.unmount, "Writing the last data", argv, 0);
         j.dst = "/";
         ops.submit(j);
     } else ops.submit(cmdJob(0, "Disconnecting", &.{ "gio", "mount", "-u", d.path }, 10_000));
@@ -1777,9 +1781,17 @@ pub fn firstMounts() void {
 pub fn plainError(m: []const u8) []const u8 {
     if (std.mem.indexOf(u8, m, "Error.NotAuthorized") != null) return "the password wasn't entered, so nothing changed";
     if (std.mem.indexOf(u8, m, "Error.DeviceBusy") != null or std.mem.indexOf(u8, m, "target is busy") != null) return "a program is still using this drive";
+    if (std.mem.startsWith(u8, m, "zmount: ")) return if (std.mem.startsWith(u8, m[8..], "busy")) "a program is still using this drive" else m[8..];
     const i = std.mem.indexOf(u8, m, "GDBus.Error:") orelse return m;
     const e = std.mem.indexOfPos(u8, m, i + 12, ": ") orelse return m;
     return m[e + 2 ..];
+}
+
+/// Where a drive was mounted. zmount prints only the folder.
+pub fn mountedAt(prog: []const u8, output: []const u8) ?[]const u8 {
+    if (!std.mem.eql(u8, prog, "zmount")) return after(output, " at ");
+    const p = std.mem.trimRight(u8, output, "\r\n");
+    return if (p.len > 0 and p[0] == '/') p else null;
 }
 
 fn commandDone(j: *ops.Job) void {
@@ -1791,12 +1803,15 @@ fn commandDone(j: *ops.Job) void {
         return say("{s}: {s}", .{ j.title, plainError(j.message) });
     }
     switch (j.tag) {
-        Tag.mount_at...Tag.mount_at + 2 => if (after(j.output, " at ")) |p| openAt(.{ .kind = .dir, .path = a.dupe(u8, p) catch return }, @enumFromInt(j.tag - Tag.mount_at)),
+        Tag.mount_at...Tag.mount_at + 2 => if (mountedAt(j.argv[0], j.output)) |p| openAt(.{ .kind = .dir, .path = a.dupe(u8, p) catch return }, @enumFromInt(j.tag - Tag.mount_at)),
         Tag.unmount => {
-            const dev = j.argv[3];
+            const dev = j.argv[j.argv.len - 1];
+            const zm = std.mem.eql(u8, j.argv[0], "zmount");
+            // zmount's eject closes every part of the drive, even ones in use.
+            if (zm and fsx.othersMounted(a, dev)) return say("Unmounted. Other parts of this drive are still in use", .{});
             say("Unmounted", .{});
             if (drives) |d| for (d.list) |v| {
-                if (v.removable and std.mem.eql(u8, v.dev, dev)) ops.submit(cmdJob(Tag.power, "Ejecting", &.{ "udisksctl", "power-off", "-b", dev }, asks_ms));
+                if (v.removable and std.mem.eql(u8, v.dev, dev)) ops.submit(cmdJob(Tag.power, "Ejecting", if (zm) &.{ "zmount", "eject", dev } else &.{ "udisksctl", "power-off", "-b", dev }, asks_ms));
             };
         },
         Tag.phone => {

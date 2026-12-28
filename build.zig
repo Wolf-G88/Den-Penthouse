@@ -1,6 +1,6 @@
 const std = @import("std");
 
-pub const version = "0.2.8";
+pub const version = "0.2.9";
 pub const editor_version = "0.1.2";
 
 pub fn build(b: *std.Build) void {

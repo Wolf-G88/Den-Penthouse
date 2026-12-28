@@ -473,8 +473,47 @@ fn sysLine(a: std.mem.Allocator, dir: []const u8, name: []const u8) []const u8 {
     return std.mem.trim(u8, std.fs.cwd().readFileAlloc(a, join(a, dir, name), 256) catch "", " \n");
 }
 
+/// Zig OS has no udisks. Its own helper, zmount, opens and ejects drives there.
+pub fn usesZmount() bool {
+    return !have("udisksctl") and have("zmount");
+}
+/// The disk a partition is on: sdb1 -> sdb. A whole disk is its own.
+fn diskName(a: std.mem.Allocator, dev: []const u8) []const u8 {
+    const real = std.fs.cwd().realpathAlloc(a, std.fmt.allocPrint(a, "/sys/class/block/{s}", .{dev}) catch return dev) catch return dev;
+    return base(if (sys(a, "{s}/partition", .{real}).len > 0) parent(real) else real);
+}
+/// Whether another partition on the same disk as `dev` (/dev/sdb1) is mounted.
+pub fn othersMounted(a: std.mem.Allocator, dev: []const u8) bool {
+    const disk = diskName(a, base(dev));
+    for (mounts(a)) |m| {
+        if (!std.mem.startsWith(u8, m.dev, "/dev/") or std.mem.eql(u8, m.dev, dev)) continue;
+        if (std.mem.eql(u8, diskName(a, base(m.dev)), disk)) return true;
+    }
+    return false;
+}
+/// The disks a live Zig OS runs from, the same ones zmount leaves alone:
+/// those mounted for the system, and those a loop device reads from.
+fn liveDisks(a: std.mem.Allocator, ms: []const Mount) []const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    for (ms) |m| if (std.mem.startsWith(u8, m.dev, "/dev/") and isLivePath(m.path)) out.append(a, diskName(a, base(m.dev))) catch {};
+    var d = std.fs.cwd().openDir("/sys/class/block", .{ .iterate = true }) catch return out.items;
+    defer d.close();
+    var it = d.iterate();
+    while (it.next() catch null) |e| {
+        if (!std.mem.startsWith(u8, e.name, "loop")) continue;
+        const f = sys(a, "/sys/class/block/{s}/loop/backing_file", .{e.name});
+        if (std.mem.startsWith(u8, f, "/dev/")) out.append(a, diskName(a, base(f))) catch {};
+    }
+    return out.items;
+}
+fn isLivePath(p: []const u8) bool {
+    return std.mem.startsWith(u8, p, "/run/zigos-media") or std.mem.startsWith(u8, p, "/run/zigos-stick");
+}
+
 pub fn drives(a: std.mem.Allocator, ms: []const Mount) []Drive {
     var out: std.ArrayList(Drive) = .empty;
+    const zm = usesZmount();
+    const live = if (zm) liveDisks(a, ms) else &.{};
     if (space("/")) |s| {
         const m: Mount = mountOf(ms, "/") orelse .{ .dev = "", .path = "/", .fs = "", .remote = false };
         out.append(a, .{ .label = "System", .path = "/", .dev = m.dev, .fs = m.fs, .read_only = m.read_only, .model = if (std.mem.startsWith(u8, m.dev, "/dev/")) modelOf(a, m.dev) else "", .total = s.total, .free = s.free }) catch {};
@@ -492,7 +531,10 @@ pub fn drives(a: std.mem.Allocator, ms: []const Mount) []Drive {
         // A partition's parent directory is its disk.
         const real = std.fs.cwd().realpathAlloc(a, std.fmt.allocPrint(a, "/sys/class/block/{s}", .{n}) catch continue) catch continue;
         const disk = if (sys(a, "{s}/partition", .{real}).len > 0) parent(real) else real;
-        const rem = std.mem.eql(u8, sys(a, "{s}/removable", .{disk}), "1") or std.mem.indexOf(u8, real, "/usb") != null;
+        if (for (live) |l| {
+            if (std.mem.eql(u8, l, base(disk))) break true;
+        } else false) continue;
+        const rem = std.mem.eql(u8, sys(a, "{s}/removable", .{disk}), "1") or std.mem.indexOf(u8, real, "/usb") != null or (zm and pluggable(a, n, 0));
         var where: []const u8 = "";
         var dm: []const u8 = "";
         if (std.mem.startsWith(u8, n, "dm-")) dm = std.fmt.allocPrint(a, "/dev/mapper/{s}", .{sys(a, "/sys/class/block/{s}/dm/name", .{n})}) catch "";
@@ -500,6 +542,8 @@ pub fn drives(a: std.mem.Allocator, ms: []const Mount) []Drive {
             if ((std.mem.eql(u8, m.dev, dev) or (dm.len > 0 and std.mem.eql(u8, m.dev, dm))) and (where.len == 0 or m.path.len < where.len)) where = m.path;
         }
         if (std.mem.eql(u8, where, "/") or std.mem.startsWith(u8, where, "/boot") or std.mem.startsWith(u8, where, "/efi")) continue;
+        // zmount never opens built-in disks, so don't offer it.
+        if (zm and where.len == 0 and (!rem or dm.len > 0)) continue;
         const parttype = udev(a, majmin, "ID_PART_ENTRY_TYPE");
         if (std.mem.startsWith(u8, parttype, "c12a7328") or std.mem.startsWith(u8, parttype, "de94bba4")) continue; // EFI, Windows recovery
         var label = unhex(a, udev(a, majmin, "ID_FS_LABEL_ENC"));
@@ -727,6 +771,10 @@ test "sort key agrees with natural order" {
         const kb = sortKey(b);
         if (ka != kb) try std.testing.expectEqual(natural(a, b), std.math.order(ka, kb));
     };
+}
+test "the stick a live Zig OS runs from" {
+    try std.testing.expect(isLivePath("/run/zigos-media") and isLivePath("/run/zigos-stick"));
+    try std.testing.expect(!isLivePath("/media/ZIGOS") and !isLivePath("/run/media/wolf/x"));
 }
 test "exec line" {
     var ar = std.heap.ArenaAllocator.init(std.testing.allocator);
