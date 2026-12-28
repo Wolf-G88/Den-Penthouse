@@ -68,6 +68,13 @@ Branding:
     scheme-preference: dark
     value: '#0f131b'
 Releases:
+- version: 0.2.9
+  type: stable
+  unix-timestamp: 1798416000
+  description:
+    C: >-
+      <p>Opens and ejects USB drives, memory cards and Windows drives on Zig OS, and leaves out the stick a live Zig OS runs
+      from.</p>
 - version: 0.2.8
   type: stable
   unix-timestamp: 1798416000
