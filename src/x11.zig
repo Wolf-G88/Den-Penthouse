@@ -325,6 +325,26 @@ pub fn next(x: *X) !?Raw {
     }
 }
 
+/// Waits until the server has read the last picture. Drawing into the shared
+/// memory any earlier would show a half finished one.
+pub fn idle(x: *X) !void {
+    if (!x.busy) return;
+    try x.flush();
+    var i = x.ev_head;
+    while (x.busy) {
+        while (i < x.events.items.len) : (i += 1) if (x.events.items[i][0] & 0x7f == x.shm_ev) {
+            // Taken out, so it can't be mistaken for the answer to a later one.
+            _ = x.events.orderedRemove(i);
+            x.busy = false;
+            return;
+        };
+        const r = try x.packet() orelse continue;
+        defer r.deinit();
+        // It refused the picture, so nothing more will come.
+        if (r.head[0] == 0 and r.head[10] == x.shm_op) x.busy = false;
+    }
+}
+
 pub fn getProp(x: *X, w: u32, prop: u32, delete: bool) !?Prop {
     x.req(20, @intFromBool(delete), &.{ w, prop, 0, 0, 1 << 24 }, "");
     const r = x.wait(x.seq) catch |e| switch (e) {

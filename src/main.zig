@@ -876,7 +876,10 @@ var last_state: u16 = 0;
 /// positions are worked out again first, so a click never lands on an item
 /// that has just moved.
 fn hitNow(px: i32, py: i32) ?ui.Hit {
-    if (app.dirty) ui.draw(app.x.buf, app.x.bw, app.x.bh);
+    if (app.dirty) {
+        app.x.idle() catch return null;
+        ui.draw(app.x.buf, app.x.bw, app.x.bh);
+    }
     return ui.hitAt(px, py);
 }
 
@@ -1343,8 +1346,8 @@ fn startDrag(x: *X, t: *app.Tab) void {
 }
 
 /// Folder under the pointer that would receive a drop.
-fn dropAt(px: i32, py: i32) ?[]const u8 {
-    const h = hitNow(px, py) orelse return null;
+fn dropAt(hit: ?ui.Hit) ?[]const u8 {
+    const h = hit orelse return null;
     if (app.overlay != .none) return null;
     const a = app.frame.allocator();
     return switch (h.act) {
@@ -1395,7 +1398,7 @@ fn dragMove(x: *X, px: i32, py: i32, rx: i32, ry: i32, state: u16, time: u32) vo
     const n = dragging.len;
     if (inside) {
         leaveOut(x);
-        const d = dropAt(px, py);
+        const d = dropAt(ui.hitAt(px, py)); // motion() has just asked
         const ok = d != null and canDrop(dragging, d.?);
         setDrop(if (ok) d.? else "");
         const verb = if (!ok) "" else if (d.?[0] == 0) "Trash " else if (moves(dragging[0], d.?, state)) "Move " else "Copy ";
@@ -1552,7 +1555,7 @@ fn clientMessage(x: *X, ev: *const X.Raw) !void {
         ui.mx = @as(i32, @intCast(p >> 16)) - origin[0];
         ui.my = @as(i32, @intCast(p & 0xffff)) - origin[1];
         app.dirty = true;
-        const d = if (in_ok) dropAt(ui.mx, ui.my) else null;
+        const d = if (in_ok) dropAt(hitNow(ui.mx, ui.my)) else null;
         setDrop(d orelse "");
         const want_move = X.u32At(ev, 28) == x.atom("XdndActionMove");
         in_state = if (want_move) 1 else 4;

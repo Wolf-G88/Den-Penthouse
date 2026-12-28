@@ -440,6 +440,39 @@ pub fn space(path: []const u8) ?struct { total: u64, free: u64 } {
     return .{ .total = s.blocks * s.frsize, .free = s.bavail * s.frsize };
 }
 
+/// How to keep the memory between a copy and the drive small, see ops.Flow.
+pub const Pace = enum { free, ranges, whole };
+/// USB drives and memory cards are paced. On those handled by a helper program
+/// (ntfs-3g) only the whole drive can be told to write. `drive` is false for
+/// network folders and the like, which can't be told at all.
+pub fn paceOf(a: std.mem.Allocator, path: []const u8) struct { pace: Pace = .free, drive: bool = false } {
+    const real = std.fs.cwd().realpathAlloc(a, path) catch return .{};
+    const m = mountOf(mounts(a), real) orelse return .{};
+    if (m.remote or !std.mem.startsWith(u8, m.dev, "/dev/")) return .{};
+    const dev = std.fs.cwd().realpathAlloc(a, m.dev) catch return .{};
+    if (!pluggable(a, base(dev), 0)) return .{ .drive = true };
+    return .{ .pace = if (std.mem.startsWith(u8, m.fs, "fuse")) .whole else .ranges, .drive = true };
+}
+fn pluggable(a: std.mem.Allocator, dev: []const u8, depth: u8) bool {
+    const link = std.fmt.allocPrint(a, "/sys/class/block/{s}", .{dev}) catch return false;
+    const real = std.fs.cwd().realpathAlloc(a, link) catch return false;
+    if (std.mem.indexOf(u8, real, "/usb") != null) return true;
+    // A partition's parent directory is its disk.
+    for ([_][]const u8{ real, parent(real) }) |d| {
+        if (std.mem.eql(u8, sysLine(a, d, "removable"), "1") or std.mem.eql(u8, sysLine(a, d, "device/type"), "SD")) return true;
+    }
+    // An encrypted drive sits on top of the real one.
+    if (depth > 3) return false;
+    var d = std.fs.cwd().openDir(join(a, real, "slaves"), .{ .iterate = true }) catch return false;
+    defer d.close();
+    var it = d.iterate();
+    while (it.next() catch null) |e| if (pluggable(a, e.name, depth + 1)) return true;
+    return false;
+}
+fn sysLine(a: std.mem.Allocator, dir: []const u8, name: []const u8) []const u8 {
+    return std.mem.trim(u8, std.fs.cwd().readFileAlloc(a, join(a, dir, name), 256) catch "", " \n");
+}
+
 pub fn drives(a: std.mem.Allocator, ms: []const Mount) []Drive {
     var out: std.ArrayList(Drive) = .empty;
     if (space("/")) |s| {

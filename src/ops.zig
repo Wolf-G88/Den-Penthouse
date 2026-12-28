@@ -24,6 +24,9 @@ pub const Undo = struct {
     }
 };
 
+/// An original to delete, as it was when it was copied.
+const Owed = struct { path: []const u8, st: linux.Statx };
+
 pub const Job = struct {
     arena: std.heap.ArenaAllocator,
     kind: Kind,
@@ -48,6 +51,16 @@ pub const Job = struct {
     undo: ?*Undo = null,
     started: i64 = 0,
     tag: u32 = 0,
+    pace: fsx.Pace = .free,
+    /// Copied since the drive last had everything.
+    loose: u64 = 0,
+    /// The drive that can confirm many moved files at once, or null.
+    dev: ?u64 = null,
+    /// Moved files and folders whose originals go once the drive has the copies.
+    owed: std.ArrayList(Owed) = .empty,
+    owed_bytes: u64 = 0,
+    /// Everything is copied and the drive is finishing its last writes.
+    settling: std.atomic.Value(bool) = .init(false),
 
     pub fn alloc(j: *Job) std.mem.Allocator {
         return j.arena.allocator();
@@ -55,6 +68,8 @@ pub const Job = struct {
     pub fn destroy(j: *Job) void {
         for (j.secrets) |s| std.crypto.secureZero(u8, s);
         if (j.undo) |u| u.deinit();
+        for (j.owed.items) |o| gpa.free(o.path);
+        j.owed.deinit(gpa);
         j.arena.deinit();
         gpa.destroy(j);
     }
@@ -90,6 +105,7 @@ pub fn describe(e: anyerror) []const u8 {
         error.PathAlreadyExists => "that name is already taken",
         error.IntoItself => "a folder can't go inside itself",
         error.TypeMismatch => "a file and a folder have the same name",
+        error.Changed => "it changed while it was being moved, so the original stays",
         error.Special => "special files can't be copied",
         error.InputOutput => "the drive reported a read or write error",
         error.FileBusy, error.DeviceBusy => "it is in use",
@@ -315,7 +331,130 @@ pub fn renameNew(from: []const u8, to: []const u8) !void {
     }
 }
 
+/// Linux keeps written data in memory and may start writing it to the drive
+/// half a minute later. On a USB stick that makes a copy look finished at once
+/// and leaves the whole wait for Eject. This hands each piece to the drive
+/// while copying and waits when it falls behind, so the progress shown is what
+/// the drive has really taken.
+const Flow = struct {
+    j: *Job,
+    fd: posix.fd_t,
+    pos: u64 = 0,
+    sent: u64 = 0,
+    const piece = 8 << 20;
+    const most = 32 << 20;
+    const WAIT_BEFORE = 1;
+    const WRITE = 2;
+    const WAIT_AFTER = 4;
+
+    fn range(f: *Flow, at: u64, len: u64, how: usize) !void {
+        while (true) switch (linux.E.init(linux.syscall4(.sync_file_range, @bitCast(@as(isize, f.fd)), at, len, how))) {
+            .SUCCESS => return,
+            .INTR => continue,
+            .IO => return error.InputOutput,
+            .NOSPC, .DQUOT => return error.NoSpaceLeft,
+            // This file system can't do it. The copy itself is fine.
+            else => return,
+        };
+    }
+    fn wrote(f: *Flow, n: u64) !void {
+        switch (f.j.pace) {
+            .free => {},
+            .whole => try loosen(f.j, f.fd, n),
+            .ranges => {
+                f.pos += n;
+                while (f.pos - f.sent >= piece) {
+                    try f.range(f.sent, piece, WRITE);
+                    if (f.sent >= piece) try f.range(f.sent - piece, piece, WAIT_BEFORE | WRITE | WAIT_AFTER);
+                    f.sent += piece;
+                }
+            },
+        }
+    }
+    /// The end of the file. Small files are gathered: waiting for each one
+    /// alone would be slow.
+    fn end(f: *Flow) !void {
+        if (f.j.pace != .ranges) return;
+        if (f.sent == 0) return loosen(f.j, f.fd, f.pos);
+        try f.range(f.sent -| piece, 0, WAIT_BEFORE | WRITE | WAIT_AFTER);
+    }
+    fn loosen(j: *Job, fd: posix.fd_t, n: u64) !void {
+        j.loose += n;
+        if (j.loose < most) return;
+        j.loose = 0;
+        try syncDrive(fd);
+    }
+};
+/// Waits until the drive holding `fd` has everything.
+fn syncDrive(fd: posix.fd_t) !void {
+    // ntfs-3g keeps some of the names itself until it is asked.
+    try posix.fsync(fd);
+    switch (linux.E.init(linux.syncfs(fd))) {
+        .SUCCESS => {},
+        .NOSPC, .DQUOT => return error.NoSpaceLeft,
+        else => return error.InputOutput,
+    }
+}
+/// The names and the last pieces. Also finds write errors that would otherwise
+/// go unnoticed until the drive is unplugged.
+fn settle(j: *Job) void {
+    j.settling.store(true, .release);
+    defer j.settling.store(false, .release);
+    confirm(j) catch |e| j.fail(j.dst, e);
+}
+/// Asks the drive to finish writing. Only then the originals of what was moved
+/// are deleted; if it fails, all of them stay.
+fn confirm(j: *Job) !void {
+    defer {
+        for (j.owed.items) |o| gpa.free(o.path);
+        j.owed.clearRetainingCapacity();
+        j.owed_bytes = 0;
+    }
+    const fd = try posix.open(j.dst, .{ .DIRECTORY = true, .CLOEXEC = true }, 0);
+    defer posix.close(fd);
+    try syncDrive(fd);
+    // Folders come after what was in them.
+    for (j.owed.items) |o| {
+        const p = o.path;
+        const z = posix.toPosixPath(p) catch continue;
+        const st = fsx.lstat(p) orelse continue;
+        // Saved again meanwhile: the copy is the older one, so both stay.
+        if (!fsx.isDirSt(o.st) and (st.ino != o.st.ino or st.size != o.st.size or !std.meta.eql(st.mtime, o.st.mtime))) {
+            j.fail(p, error.Changed);
+            continue;
+        }
+        switch (linux.E.init(linux.unlink(&z))) {
+            .SUCCESS => {},
+            .ISDIR, .PERM => posix.rmdir(p) catch |e| {
+                // Something new in it, or left because of an earlier error.
+                if (e != error.DirNotEmpty) j.fail(p, e);
+            },
+            .NOENT => {},
+            .ACCES => j.fail(p, error.AccessDenied),
+            .ROFS => j.fail(p, error.ReadOnlyFileSystem),
+            else => |e| j.fail(p, posix.unexpectedErrno(e)),
+        }
+    }
+}
+/// Deletes a moved original, now or together with others.
+fn drop(j: *Job, src: []const u8, st: linux.Statx) !void {
+    const dir = fsx.isDirSt(st);
+    if (j.dev == null or (dir and j.owed.items.len == 0)) return if (dir) posix.rmdir(src) else posix.unlink(src);
+    try j.owed.append(gpa, .{ .path = fsx.dupe(src), .st = st });
+    if (!dir) j.owed_bytes += st.size;
+    if (j.owed.items.len >= 1000 or j.owed_bytes >= @as(u64, if (j.pace == .free) 256 << 20 else 64 << 20)) try confirm(j);
+}
+
 fn transfer(j: *Job) void {
+    const to = fsx.paceOf(j.alloc(), j.dst);
+    j.pace = to.pace;
+    if (to.drive) if (fsx.stat(j.dst)) |st| {
+        j.dev = fsx.devOf(st);
+    };
+    transferAll(j);
+    if (j.owed.items.len > 0 or (j.pace != .free and j.done.load(.monotonic) > 0)) settle(j);
+}
+fn transferAll(j: *Job) void {
     const move = j.kind == .move;
     const a = j.alloc();
     if (!move) for (j.src) |s| {
@@ -415,7 +554,7 @@ fn copyTree(j: *Job, src: []const u8, dst_in: []const u8, move: bool, top: bool)
             setTimes(dst, st);
         }
         // Remove the source folder only when everything in it made it across.
-        if (move and j.errors + j.skipped == before) try posix.rmdir(src);
+        if (move and j.errors + j.skipped == before) try drop(j, src, st);
         return dst;
     }
 
@@ -432,7 +571,7 @@ fn copyTree(j: *Job, src: []const u8, dst_in: []const u8, move: bool, top: bool)
     } else if (linux.S.ISREG(st.mode)) {
         try copyFile(j, src, dst, st, replace, move);
     } else return error.Special;
-    if (move) try posix.unlink(src);
+    if (move) try drop(j, src, st);
     return dst;
 }
 
@@ -460,6 +599,7 @@ fn copyFile(j: *Job, src: []const u8, dst: []const u8, st: linux.Statx, replace:
         left = 0;
     } else {
         var kernel = true;
+        var flow: Flow = .{ .j = j, .fd = out };
         var buf: ?[]u8 = null;
         defer if (buf) |b| gpa.free(b);
         while (true) {
@@ -493,11 +633,18 @@ fn copyFile(j: *Job, src: []const u8, dst: []const u8, st: linux.Statx, replace:
             }
             if (n == 0) break;
             left -|= n;
+            try flow.wrote(n);
             _ = j.done.fetchAdd(n, .monotonic);
         }
+        try flow.end();
     }
     _ = linux.fchmod(out, st.mode & 0o777);
-    if (sync) try posix.fsync(out); // the original is deleted next
+    // The original is deleted next. Waiting for each of many small files takes
+    // minutes on a USB stick, so one drive confirms them together, see `drop`.
+    if (sync) {
+        const there = fsx.stat(fsx.parent(dst));
+        if (j.dev == null or there == null or fsx.devOf(there.?) != j.dev.?) try posix.fsync(out);
+    }
     posix.close(out);
     open = false;
     setTimes(tmp, st);
@@ -1055,6 +1202,31 @@ test "move across drives, then undo" {
     try std.testing.expectEqual(0, u.errors);
     try t.expect("m/big", big);
     try t.expect("m/s/small", "s");
+}
+test "moved originals go only after the drive has them, and not if they changed" {
+    const t = std.testing;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.makePath("from/in");
+    try tmp.dir.makePath("to");
+    for ([_][]const u8{ "from/in/a", "from/in/b", "from/c" }) |n| try tmp.dir.writeFile(.{ .sub_path = n, .data = "old" });
+    const root = try tmp.dir.realpathAlloc(gpa, ".");
+    defer gpa.free(root);
+    const j = create(.move);
+    defer j.destroy();
+    j.dst = fsx.join(j.alloc(), root, "to");
+    j.dev = 1;
+    for ([_][]const u8{ "from/in/a", "from/in/b", "from/in", "from/c", "from" }) |n| {
+        const p = fsx.join(j.alloc(), root, n);
+        try drop(j, p, fsx.lstat(p).?);
+    }
+    try tmp.dir.access("from/in/a", .{}); // nothing is deleted yet
+    try tmp.dir.writeFile(.{ .sub_path = "from/c", .data = "newer" });
+    try confirm(j);
+    try t.expectError(error.FileNotFound, tmp.dir.access("from/in", .{}));
+    try tmp.dir.access("from/c", .{});
+    try t.expectEqual(1, j.errors);
+    try t.expectEqual(0, j.owed.items.len);
 }
 test "trash, restore, undo" {
     var t = try T.init();

@@ -1022,6 +1022,7 @@ fn status(r: Rect) void {
             const rate = @as(f64, @floatFromInt(done)) / secs;
             note = if (j.kind == .delete) app.tmp("{s} {d} of {d}", .{ j.title, done, total }) else app.tmp("{s} {d:.0}%, {s}/s", .{ j.title, f * 100, fsx.human(@intFromFloat(rate), &b) });
         }
+        if (j.settling.load(.acquire)) note = "Finishing the last writes to the drive";
         if (act.waiting > 0) note = app.tmp("{s}, {d} waiting", .{ note, act.waiting });
         const nw = text.width(note, fs - S(1), false);
         _ = text.draw(&c, bar.x - nw - S(10), r.y, r.h, note, fs - S(1), th.fg, false, nw + 1);
